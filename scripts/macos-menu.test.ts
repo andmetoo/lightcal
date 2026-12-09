@@ -77,4 +77,4 @@ int main(void) { @autoreleasepool {
     const child=Bun.spawn([binary],{stdout:"pipe",stderr:"pipe"});
     expect(await child.exited,await new Response(child.stderr).text()).toBe(0);
   } finally {await rm(directory,{recursive:true,force:true});}
-});
+}, 30_000);

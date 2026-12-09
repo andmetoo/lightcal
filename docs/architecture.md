@@ -27,7 +27,7 @@ crates/
 design/             # Design canvas sources, archived Penpot file, review evidence
 ```
 
-`AppWindow` keeps the whole Rust API and forwards data and callbacks to the view components. `AppWindow.dark-mode` is an alias of `Theme.dark`, so every module reads design tokens from `Theme` instead of taking a dark-mode input. Text uses the Windows system font Segoe UI Variable through `Theme.font-family`; nothing is bundled for the UI.
+`AppWindow` keeps the whole Rust API and forwards data and callbacks to the view components. `AppWindow.dark-mode` is an alias of `Theme.dark`, so every module reads design tokens from `Theme` instead of taking a dark-mode input. Latin and Cyrillic text uses the bundled **IBM Plex Sans** font family (Regular 400, Medium 500, SemiBold 600, Bold 700, SIL OFL 1.1) through `Theme.font-family`, while CJK locales (`ja`, `ko`, `zh-Hans`) use platform CJK system font fallbacks.
 
 Start with these two crates. Split platform crates only when dependencies or ownership justify it. Keep OS calls and toolkit types out of `calendar-core`. The core accepts an explicit current date and first-weekday preference, allowing deterministic tests without changing the real system clock. Occurrences carry local wall-clock start and end minutes, an optional location and an optional provider web link; the core orders a day's agenda and classifies it as past, now or next against an explicit current time.
 
@@ -55,7 +55,7 @@ Write via a temporary file and platform-appropriate atomic replacement, retainin
 
 ## Localization
 
-Use bundled message catalogs for `en`, `de`, `es`, `fr`, `pt-BR`, `ru`, `uk`, `ja`, `ko`, and `zh-Hans`, with English as the initial and fallback language. Keep locale identifiers in preferences and message keys in code; localize in the presentation layer, including tray/menu strings and accessibility announcements. Use the selected locale for month/weekday names, date patterns, and event-count plurals. Never translate provider/user event data. A language change rebuilds presentation strings without re-querying or altering the calendar domain state. Use installed Japanese-capable font fallback, Microsoft YaHei UI for Simplified Chinese, and test glyph coverage; no remote font requests. Preserve system timezone and user-chosen weekday settings across language changes.
+Use bundled message catalogs for `en`, `de`, `es`, `fr`, `pt-BR`, `ru`, `uk`, `ja`, `ko`, and `zh-Hans`, with English as the initial and fallback language. Keep locale identifiers in preferences and message keys in code; localize in the presentation layer, including tray/menu strings and accessibility announcements. Use the selected locale for month/weekday names, date patterns, and event-count plurals. Never translate provider/user event data. A language change rebuilds presentation strings without re-querying or altering the calendar domain state. Use bundled IBM Plex Sans for Latin and Cyrillic scripts, installed CJK system font fallbacks (such as Microsoft YaHei UI for Simplified Chinese on Windows or Hiragino/Apple SD Gothic/PingFang on macOS), and test glyph coverage; no remote font requests. Preserve system timezone and user-chosen weekday settings across language changes.
 
 ## Calendar provider, shortcut, and update checking
 

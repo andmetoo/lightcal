@@ -288,6 +288,7 @@ fn controller(dir: &std::path::Path) -> AppController {
         google_error: String::new(),
         microsoft_error: String::new(),
         ics_feed_errors: Default::default(),
+        thanks_store: None,
         agenda: Default::default(),
         last_refreshed: None,
         // Off screen unless a test says otherwise; never the process-wide native window.
@@ -602,12 +603,17 @@ fn about_offers_manual_updates_without_running_an_installer() {
         renderer
             .render_to_png(
                 &dir.join(format!("manual-update-{}.png", locale.as_str())),
-                448,
-                432,
+                476,
+                456,
             )
             .unwrap();
         installed.set(false);
-        click(&ui, 380.0, 138.0);
+        let update_label = if ui.get_install_configured() {
+            ui.get_install_update_label().to_string()
+        } else {
+            ui.get_settings_strings().view_release.to_string()
+        };
+        click_label(&ui, &update_label);
         assert!(
             installed.get(),
             "Manual Download/Install is reachable in {}",
@@ -617,10 +623,15 @@ fn about_offers_manual_updates_without_running_an_installer() {
     ctrl.install_busy = true;
     ctrl.sync_to_ui(&ui);
     renderer
-        .render_to_png(&dir.join("install-busy.png"), 448, 432)
+        .render_to_png(&dir.join("install-busy.png"), 476, 456)
         .unwrap();
     installed.set(false);
-    click(&ui, 380.0, 138.0);
+    let update_label = if ui.get_install_configured() {
+        ui.get_install_update_label().to_string()
+    } else {
+        ui.get_settings_strings().view_release.to_string()
+    };
+    click_label(&ui, &update_label);
     assert!(
         !installed.get(),
         "A running update cannot be submitted twice"
@@ -629,7 +640,7 @@ fn about_offers_manual_updates_without_running_an_installer() {
     ctrl.install_status = "Update verification failed: the signer does not match the configured certificate. The existing installation was not replaced.".into();
     ctrl.sync_to_ui(&ui);
     renderer
-        .render_to_png(&dir.join("install-error.png"), 448, 432)
+        .render_to_png(&dir.join("install-error.png"), 476, 456)
         .unwrap();
     println!("Manual-update snapshots: {}", dir.display());
 }
@@ -665,7 +676,7 @@ fn settings_recovery_controls_remain_reachable() {
         ui.set_legacy_windows_enabled(!ui.get_legacy_windows_enabled());
     });
     renderer
-        .render_to_png(&dir.join("windows-disabled.png"), 448, 432)
+        .render_to_png(&dir.join("windows-disabled.png"), 476, 456)
         .unwrap();
     // The On this PC card sits above the provider list, so the Windows row is found by
     // its label after scrolling it into view.
@@ -694,6 +705,10 @@ fn settings_recovery_controls_remain_reachable() {
         SharedString::from("C"),
     ])));
     ui.set_shortcut_can_clear(true);
+    ui.set_settings_strings(SettingsStrings {
+        shortcut_clear_label: "Clear".into(),
+        ..ui.get_settings_strings()
+    });
     let cleared = Rc::new(Cell::new(false));
     let observed = cleared.clone();
     ui.on_clear_shortcut(move || observed.set(true));
@@ -706,12 +721,22 @@ fn settings_recovery_controls_remain_reachable() {
         renderer
             .render_to_png(
                 &dir.join(format!("shortcut-clear-{}.png", locale.as_str())),
-                448,
-                432,
+                476,
+                456,
             )
             .unwrap();
         cleared.set(false);
-        click(&ui, 405.0, 186.0);
+        let clear = ElementHandle::find_by_accessible_label(&ui, "Clear")
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .unwrap_or_else(|| panic!("Clear button missing in {}", locale.as_str()));
+        let right = clear.absolute_position().x + clear.size().width;
+        assert!(
+            right <= 476.0,
+            "Clear button overflows window in {} ({right} > 476)",
+            locale.as_str()
+        );
+        let center = element_center(&clear);
+        click(&ui, center.x, center.y);
         assert!(
             cleared.get(),
             "Clear remains reachable in {}",
@@ -725,9 +750,19 @@ fn settings_recovery_controls_remain_reachable() {
     ui.on_record_shortcut(move |text, ctrl, alt, shift, meta| {
         *observed.borrow_mut() = shortcut_from_key(text.as_str(), ctrl, alt, shift, meta);
     });
-    click(&ui, 340.0, 186.0);
+    let shortcut_field =
+        ElementHandle::find_by_accessible_label(&ui, &ui.get_label_shortcut_text())
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .expect("Shortcut field button");
+    let field_pos = shortcut_field.absolute_position();
+    let field_size = shortcut_field.size();
+    click(
+        &ui,
+        field_pos.x + 12.0,
+        field_pos.y + field_size.height / 2.0,
+    );
     renderer
-        .render_to_png(&dir.join("shortcut-recording.png"), 448, 432)
+        .render_to_png(&dir.join("shortcut-recording.png"), 476, 456)
         .unwrap();
     for (key, pressed) in [
         (slint::platform::Key::Control, true),
@@ -760,10 +795,15 @@ fn settings_recovery_controls_remain_reachable() {
     let observed = refreshed.clone();
     ui.on_refresh_calendars(move || observed.set(true));
     renderer
-        .render_to_png(&dir.join("google-retry.png"), 448, 432)
+        .render_to_png(&dir.join("google-retry.png"), 476, 456)
         .unwrap();
-    // The On this PC card (44 px and an 8 px gap, plus its border) sits above.
-    click(&ui, 372.0, 200.0);
+    // The On this PC card sits above, so locate the account refresh button by accessible label.
+    let refresh_btn =
+        ElementHandle::find_by_accessible_label(&ui, &ui.get_settings_strings().refresh_label)
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .expect("Google card refresh button");
+    let refresh_pos = element_center(&refresh_btn);
+    click(&ui, refresh_pos.x, refresh_pos.y);
     assert!(
         refreshed.get(),
         "A failed Google query still offers manual refresh"
@@ -779,9 +819,14 @@ fn settings_recovery_controls_remain_reachable() {
     let observed = reconnected.clone();
     ui.on_choose_google_account(move || observed.set(true));
     renderer
-        .render_to_png(&dir.join("google-expired.png"), 448, 432)
+        .render_to_png(&dir.join("google-expired.png"), 476, 456)
         .unwrap();
-    click(&ui, 395.0, 247.0);
+    let sign_in_label = (0..ui.get_account_cards().row_count())
+        .filter_map(|i| ui.get_account_cards().row_data(i))
+        .find(|card| card.id == "google")
+        .expect("Google card")
+        .action_label;
+    click_label(&ui, &sign_in_label);
     assert!(
         reconnected.get(),
         "An expired Google account offers Sign in"
@@ -801,16 +846,16 @@ fn settings_recovery_controls_remain_reachable() {
     let observed = selected.clone();
     ui.on_toggle_calendar_source(move |id| observed.set(id == "google:fixture"));
     renderer
-        .render_to_png(&dir.join("mixed-permission-denied.png"), 448, 432)
+        .render_to_png(&dir.join("mixed-permission-denied.png"), 476, 456)
         .unwrap();
-    click(&ui, 220.0, 248.0);
+    click_label(&ui, "Readable calendar");
     assert!(
         selected.get(),
         "Windows permission denial must not remove a readable calendar's checkbox"
     );
     scroll(&ui, -1000.0);
     renderer
-        .render_to_png(&dir.join("mixed-permission-recovery.png"), 448, 432)
+        .render_to_png(&dir.join("mixed-permission-recovery.png"), 476, 456)
         .unwrap();
     let privacy_opened = Rc::new(Cell::new(false));
     let observed = privacy_opened.clone();
@@ -853,11 +898,12 @@ fn settings_recovery_controls_remain_reachable() {
     let observed = opened.clone();
     ui.on_open_external_url(move |url| observed.borrow_mut().push(url.to_string()));
     renderer
-        .render_to_png(&dir.join("about-links.png"), 448, 432)
+        .render_to_png(&dir.join("about-links.png"), 476, 456)
         .unwrap();
-    click(&ui, 220.0, 195.0);
-    click(&ui, 220.0, 235.0);
-    click(&ui, 220.0, 275.0);
+    let about_strings = ui.get_settings_strings();
+    click_label(&ui, &about_strings.github_title);
+    click_label(&ui, &about_strings.koona_title);
+    click_label(&ui, &about_strings.license_title);
     assert_eq!(
         *opened.borrow(),
         [
@@ -876,8 +922,8 @@ fn settings_recovery_controls_remain_reachable() {
         renderer
             .render_to_png(
                 &dir.join(format!("about-updates-{}.png", locale.as_str())),
-                448,
-                432,
+                476,
+                456,
             )
             .unwrap();
         let check_pos = switch_center(&ui, &ui.get_settings_strings().auto_check_label);
@@ -907,10 +953,11 @@ fn settings_recovery_controls_remain_reachable() {
     let observed = subscribed.clone();
     ui.on_add_ics_source(move |_, _| observed.set(true));
     ui.set_connection_busy(true);
+    let subscribe_label = ui.get_settings_strings().subscribe.to_string();
     renderer
-        .render_to_png(&dir.join("ics-loading.png"), 448, 432)
+        .render_to_png(&dir.join("ics-loading.png"), 476, 456)
         .unwrap();
-    click(&ui, 392.0, 249.0);
+    click_label(&ui, &subscribe_label);
     assert!(
         !subscribed.get(),
         "A pending subscription cannot be submitted twice"
@@ -920,9 +967,9 @@ fn settings_recovery_controls_remain_reachable() {
         "Use a direct HTTPS calendar address. Plain HTTP is not supported.".into(),
     );
     renderer
-        .render_to_png(&dir.join("ics-error.png"), 448, 432)
+        .render_to_png(&dir.join("ics-error.png"), 476, 456)
         .unwrap();
-    click(&ui, 392.0, 249.0);
+    click_label(&ui, &subscribe_label);
     assert!(
         subscribed.get(),
         "A failed subscription can be corrected and retried"
@@ -975,7 +1022,7 @@ fn agenda_rows_expand_in_place_and_the_next_link_selects_its_day() {
     });
     ctrl.borrow().sync_to_ui(&ui);
     ui.show().unwrap();
-    window.set_size(slint::PhysicalSize::new(352, 432));
+    window.set_size(slint::PhysicalSize::new(376, 456));
 
     // Today: one all-day chip, then three timed rows; the walk is in progress.
     assert!(ui.get_today_hidden());
@@ -1059,7 +1106,7 @@ fn past_agenda_rows_keep_their_calendar_bar_at_full_color() {
     ctrl.agenda.now_override = Some(calendar_core::local_minutes(today, 14 * 60 + 5));
     ctrl.sync_to_ui(&ui);
     ui.show().unwrap();
-    window.set_size(slint::PhysicalSize::new(352, 432));
+    window.set_size(slint::PhysicalSize::new(376, 456));
 
     let rows = ui.get_agenda_events();
     let (past, now, upcoming) = (
@@ -1068,7 +1115,7 @@ fn past_agenda_rows_keep_their_calendar_bar_at_full_color() {
         rows.row_data(2).unwrap(),
     );
     assert!(past.dimmed && !now.dimmed && !upcoming.dimmed);
-    let (width, height) = (352, 432);
+    let (width, height) = (376, 456);
     let mut pixels = vec![PremultipliedRgbaColor::default(); width * height];
     slint::platform::update_timers_and_animations();
     window.draw_if_needed(|renderer| {
@@ -1427,8 +1474,8 @@ fn agenda_details_fade_only_after_a_click_and_copied_crossfades() {
         .select_date(LocalDate::new(2026, 11, 13).unwrap());
     ctrl.sync_to_ui(&ui);
     ui.show().unwrap();
-    let size = (352, 432);
-    window.set_size(slint::PhysicalSize::new(352, 432));
+    let size = (376, 456);
+    window.set_size(slint::PhysicalSize::new(376, 456));
     ink_after(&window, size, Duration::from_millis(50));
     let review = (0..ui.get_agenda_events().row_count())
         .map(|row| ui.get_agenda_events().row_data(row).unwrap())
@@ -1508,9 +1555,9 @@ fn date_size_sets_calendar_height_from_theme_metrics() {
     let mut ctrl = controller(&dir);
     ctrl.settings_open = false;
     for (size, height) in [
-        (DateSize::Standard, 432.0),
-        (DateSize::Large, 432.0),
-        (DateSize::Larger, 444.0),
+        (DateSize::Standard, 456.0),
+        (DateSize::Large, 456.0),
+        (DateSize::Larger, 468.0),
     ] {
         ctrl.prefs.date_size = size;
         ctrl.sync_to_ui(&ui);
@@ -1643,9 +1690,9 @@ fn koi_pond_switch_is_off_by_default_and_saves_the_choice() {
     wire_koi_pond(&ui, &ctrl);
     ui.show().unwrap();
     ctrl.borrow().sync_to_ui(&ui);
-    window.set_size(slint::PhysicalSize::new(448, 432));
+    window.set_size(slint::PhysicalSize::new(476, 456));
     window.draw_if_needed(|_| {});
-    // Koi pond is the last Calendar row and fits on screen at 432 px without scrolling.
+    // Koi pond is the last Calendar row and fits on screen at 456 px without scrolling.
     assert!(!ui.get_show_koi());
 
     let switch = switch_center(&ui, "Koi pond");
@@ -1674,14 +1721,14 @@ fn open_select(ui: &AppWindow, label: &str) {
     click(ui, center.x, center.y);
 }
 
-/// Where the popup of the select labelled `label` sits in the 448 px window, with the menu
+/// Where the popup of the select labelled `label` sits in the 476 px window, with the menu
 /// `menu_width` wide: GridSelect's own placement (4 px under the select, right-aligned with
 /// it, 16 px from either window edge). Options report positions inside the popup, so a click
 /// on one adds this origin; if the placement changed, those clicks would miss and fail.
 fn popup_origin(ui: &AppWindow, label: &str, menu_width: f32) -> slint::LogicalPosition {
     let select = select_handle(ui, label);
     let (at, size) = (select.absolute_position(), select.size());
-    let (window, margin) = (448.0_f32, 16.0_f32);
+    let (window, margin) = (476.0_f32, 16.0_f32);
     let width = menu_width.min(window - 2.0 * margin);
     let right = (at.x + size.width).min(window - margin);
     slint::LogicalPosition::new((right - width).max(margin), at.y + size.height + 4.0)
@@ -1736,7 +1783,7 @@ fn settings_window(
     wire_settings_navigation(&ui, &ctrl, |_, _| {});
     ui.show().unwrap();
     ctrl.borrow().sync_to_ui(&ui);
-    window.set_size(slint::PhysicalSize::new(448, 432));
+    window.set_size(slint::PhysicalSize::new(476, 456));
     window.draw_if_needed(|_| {});
     ui.invoke_focus_calendar_keys();
     (ui, window, ctrl, dir)
@@ -1879,7 +1926,7 @@ fn week_start_menu_offers_every_day_and_saves_the_choice() {
         let (at, size) = (option.absolute_position(), option.size());
         let (left, right) = (origin.x + at.x, origin.x + at.x + size.width);
         assert!(
-            left >= 16.0 && right <= 432.0,
+            left >= 16.0 && right <= 460.0,
             "{day:?} from {left} to {right}"
         );
         assert!(origin.y + at.y + size.height <= footer_top, "{day:?}");
@@ -2030,7 +2077,7 @@ fn date_size_control_saves_the_choice_and_grows_the_calendar() {
     wire_date_size(&ui, &ctrl, record_resize);
     ui.show().unwrap();
     ctrl.borrow().sync_to_ui(&ui);
-    window.set_size(slint::PhysicalSize::new(448, 432));
+    window.set_size(slint::PhysicalSize::new(476, 456));
     window.draw_if_needed(|_| {});
 
     click_label(&ui, "Larger");
@@ -2038,19 +2085,19 @@ fn date_size_control_saves_the_choice_and_grows_the_calendar() {
     assert_eq!(ui.get_date_size(), CalendarDateSize::Larger);
     assert_eq!(
         RESIZED_FOR_DATE_SIZE.with(|slot| slot.get()),
-        Some((true, 444.0)),
-        "changing Date size while Settings is open should resize the window to 444 px"
+        Some((true, 468.0)),
+        "changing Date size while Settings is open should resize the window to 468 px"
     );
     assert_eq!(
         target_logical_size(true, calendar_height(&ui)),
-        (448.0, 444.0)
+        (476.0, 468.0)
     );
     let saved = PreferencesStore::new(dir.clone()).load();
     assert_eq!(saved.preferences.date_size, DateSize::Larger);
 
     ctrl.borrow_mut().settings_open = false;
     ctrl.borrow().sync_to_ui(&ui);
-    assert_eq!(calendar_height(&ui), 444.0);
+    assert_eq!(calendar_height(&ui), 468.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2074,7 +2121,7 @@ fn header_hide_button_hides_the_calendar_like_escape() {
     ui.on_dismiss_compact(move || observed.set(observed.get() + 1));
     ui.show().unwrap();
     ctrl.sync_to_ui(&ui);
-    window.set_size(slint::PhysicalSize::new(352, 432));
+    window.set_size(slint::PhysicalSize::new(376, 456));
     window.draw_if_needed(|_| {});
 
     click_label(&ui, "Hide");
@@ -2103,7 +2150,7 @@ fn today_folds_left_of_the_arrows_on_the_current_day() {
     let mut ctrl = controller(&dir);
     ctrl.settings_open = false;
     ui.show().unwrap();
-    window.set_size(slint::PhysicalSize::new(352, 432));
+    window.set_size(slint::PhysicalSize::new(376, 456));
     let arrow_gap = |ui: &AppWindow| {
         let prev = ElementHandle::find_by_accessible_label(ui, "Previous month")
             .next()
@@ -2236,15 +2283,15 @@ fn opening_settings_shows_the_page_at_once() {
     ctrl.settings_open = false;
     ctrl.sync_to_ui(&ui);
     ui.show().unwrap();
-    window.set_size(slint::PhysicalSize::new(352, 432));
-    ink_after(&window, (352, 432), Duration::from_millis(50));
+    window.set_size(slint::PhysicalSize::new(376, 456));
+    ink_after(&window, (376, 456), Duration::from_millis(50));
 
     // Only the window changes, as before motion: no fade over the resize.
     ctrl.settings_open = true;
     ctrl.settings_tab = 2;
     ctrl.sync_to_ui(&ui);
-    window.set_size(slint::PhysicalSize::new(448, 432));
-    let size = (448, 432);
+    window.set_size(slint::PhysicalSize::new(476, 456));
+    let size = (476, 456);
     let first = ink_after(&window, size, Duration::ZERO);
     let settled = ink_after(&window, size, Duration::from_millis(400));
     assert_eq!(first, settled, "Settings opens without a fade");
@@ -2326,17 +2373,17 @@ fn hover_follows_whole_day_cells_and_hides_for_arrow_keys() {
     ui.show().unwrap();
     ui.window()
         .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.5 });
-    window.set_size(slint::PhysicalSize::new(528, 648));
+    window.set_size(slint::PhysicalSize::new(564, 684));
 
-    // The grid starts below the 44 px header and the 24 px weekday row, 12 px in.
+    // The grid starts below the 44 px header and the 22 px weekday row, 14 px in.
     let lead = if ui.get_show_week_numbers() {
-        24.0
+        26.0
     } else {
         0.0
     };
-    let col_width = (352.0 - 24.0 - lead) / 7.0;
+    let col_width = (376.0 - 28.0 - lead) / 7.0;
     let at = |col: f32, row: f32, dx: f32, dy: f32| {
-        slint::LogicalPosition::new(12.0 + lead + col * col_width + dx, 68.0 + row * 32.0 + dy)
+        slint::LogicalPosition::new(14.0 + lead + col * col_width + dx, 66.0 + row * 32.0 + dy)
     };
     let move_to = |position| {
         ui.window()
@@ -2345,7 +2392,7 @@ fn hover_follows_whole_day_cells_and_hides_for_arrow_keys() {
 
     move_to(at(2.0, 1.0, col_width / 2.0, 16.0));
     assert_eq!(ui.get_hover_cell_index(), 9);
-    // Beside and above the 34 × 28 px tile is still the same cell, so a sweep along a row
+    // Beside and above the 38 × 28 px tile is still the same cell, so a sweep along a row
     // never leaves the grid between tiles.
     move_to(at(2.0, 1.0, col_width - 1.0, 1.0));
     assert_eq!(ui.get_hover_cell_index(), 9);
@@ -2355,8 +2402,8 @@ fn hover_follows_whole_day_cells_and_hides_for_arrow_keys() {
     assert_eq!(ui.get_hover_cell_index(), 17);
     // The weekday letters are off the day rows.
     move_to(slint::LogicalPosition::new(
-        12.0 + lead + 3.5 * col_width,
-        56.0,
+        14.0 + lead + 3.5 * col_width,
+        55.0,
     ));
     assert_eq!(ui.get_hover_cell_index(), -1);
     assert_eq!(*reported.borrow(), [9, 10, 17, -1]);
@@ -2653,7 +2700,7 @@ fn the_local_event_editor_adds_edits_and_deletes_events() {
     local_editor::connect_local_editor_callbacks(&ui, &ctrl, |_| {});
     ctrl.borrow().sync_to_ui(&ui);
     ui.show().unwrap();
-    window.set_size(slint::PhysicalSize::new(352, 432));
+    window.set_size(slint::PhysicalSize::new(376, 456));
     ui.invoke_focus_calendar_keys();
     let return_key = || SharedString::from(slint::platform::Key::Return);
 
@@ -3510,7 +3557,7 @@ fn macos_software_surface_has_opaque_corner_pixels_in_both_views_and_themes() {
     slint::platform::set_platform(Box::new(platform)).unwrap();
     let ui = AppWindow::new().unwrap();
     ui.set_macos(true);
-    let (width, height) = (448u32, 432u32);
+    let (width, height) = (476u32, 456u32);
     window.set_size(slint::PhysicalSize::new(width, height));
     ui.show().unwrap();
     for dark in [false, true] {
@@ -3771,8 +3818,8 @@ fn settings_footer_update_controls_check_open_about_and_fit_all_locales() {
                 "{locale:?}: Sponsor ({sponsor_right}) overlaps update pill ({pill_left})"
             );
             assert!(
-                pill_right <= 448.0,
-                "{locale:?}: update pill overflows footer ({pill_right} > 448)"
+                pill_right <= 476.0,
+                "{locale:?}: update pill overflows footer ({pill_right} > 476)"
             );
         }
         c.prefs.set_locale(LocaleCode::En);
@@ -3809,13 +3856,13 @@ fn calendar_settings_gear_paints_update_dot_when_update_is_available() {
     ctrl.settings_open = false;
     ui.show().unwrap();
     ctrl.sync_to_ui(&ui);
-    window.set_size(slint::PhysicalSize::new(352, 432));
+    window.set_size(slint::PhysicalSize::new(376, 456));
 
     let render = || {
         window.request_redraw();
-        let mut pixels = vec![slint::Rgb8Pixel::new(0, 0, 0); 352 * 432];
+        let mut pixels = vec![slint::Rgb8Pixel::new(0, 0, 0); 376 * 456];
         window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, 352);
+            renderer.render(&mut pixels, 376);
         });
         pixels
     };
@@ -3841,9 +3888,9 @@ fn calendar_settings_gear_paints_update_dot_when_update_is_available() {
     let avail_pixels = render();
 
     let mut changed_inside_gear = 0usize;
-    for y in gy..(gy + gh).min(432) {
-        for x in gx..(gx + gw).min(352) {
-            let idx = y * 352 + x;
+    for y in gy..(gy + gh).min(456) {
+        for x in gx..(gx + gw).min(376) {
+            let idx = y * 376 + x;
             if idle_pixels[idx] != avail_pixels[idx] {
                 changed_inside_gear += 1;
             }
@@ -3854,4 +3901,127 @@ fn calendar_settings_gear_paints_update_dot_when_update_is_available() {
         "expected update dot to paint inside Settings gear bounds ({changed_inside_gear} px changed)"
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn thanks_prompt_actions_copy_and_close_work_cleanly() {
+    slint::platform::set_platform(Box::new(HeadlessPlatform::new())).unwrap();
+    let prompt = ThanksPrompt::new().unwrap();
+    crate::populate_thanks_prompt(&prompt, LocaleCode::Ru);
+    prompt.show().unwrap();
+
+    let starred = Rc::new(Cell::new(false));
+    let observed = starred.clone();
+    prompt.on_star(move || observed.set(true));
+
+    let feedback_clicked = Rc::new(Cell::new(false));
+    let observed = feedback_clicked.clone();
+    prompt.on_feedback(move || observed.set(true));
+
+    let reddit_clicked = Rc::new(Cell::new(false));
+    let observed = reddit_clicked.clone();
+    prompt.on_reddit(move || observed.set(true));
+
+    let tg_clicked = Rc::new(Cell::new(false));
+    let observed = tg_clicked.clone();
+    prompt.on_share_telegram(move || observed.set(true));
+
+    let x_clicked = Rc::new(Cell::new(false));
+    let observed = x_clicked.clone();
+    prompt.on_share_x(move || observed.set(true));
+
+    let copied = Rc::new(Cell::new(false));
+    let observed = copied.clone();
+    prompt.on_copy_link(move || observed.set(true));
+
+    let sponsored = Rc::new(Cell::new(false));
+    let observed = sponsored.clone();
+    prompt.on_sponsor(move || observed.set(true));
+
+    let dismissed = Rc::new(Cell::new(0));
+    let observed = dismissed.clone();
+    prompt.on_dismiss(move || observed.set(observed.get() + 1));
+
+    let click_prompt = |label: &str| {
+        let elem = ElementHandle::find_by_accessible_label(&prompt, label)
+            .next()
+            .unwrap_or_else(|| panic!("missing button {label:?}"));
+        let pos = element_center(&elem);
+        for ev in [
+            WindowEvent::PointerPressed {
+                position: pos,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position: pos,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            prompt.window().dispatch_event(ev);
+        }
+    };
+
+    let t = lightcal::i18n::thanks_text(LocaleCode::Ru);
+    click_prompt(t.star_label);
+    click_prompt(t.feedback_label);
+    click_prompt(t.reddit_label);
+    click_prompt("Telegram");
+    click_prompt("X");
+    click_prompt(t.copy_label);
+    click_prompt(t.sponsor_label);
+    click_prompt(t.close_label);
+
+    assert!(starred.get());
+    assert!(feedback_clicked.get());
+    assert!(reddit_clicked.get());
+    assert!(tg_clicked.get());
+    assert!(x_clicked.get());
+    assert!(copied.get());
+    assert!(sponsored.get());
+    assert_eq!(dismissed.get(), 1);
+
+    // Escape also calls dismiss().
+    let esc = SharedString::from(slint::platform::Key::Escape);
+    prompt
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    prompt
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc });
+    assert_eq!(dismissed.get(), 2);
+
+    // Closing via native close button hides cleanly and frees deferred prompt handle.
+    let prompt2 = ThanksPrompt::new().unwrap();
+    crate::open_thanks_prompt(prompt2.clone_strong(), LocaleCode::En);
+    assert_ne!(prompt2.get_window_title().as_str(), "Lightcal");
+    assert!(prompt2.window().is_visible());
+    prompt2.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!prompt2.window().is_visible());
+    assert!(crate::THANKS_PROMPT.with(|slot| slot.borrow().is_some()));
+    slint::platform::update_timers_and_animations();
+    assert!(crate::THANKS_PROMPT.with(|slot| slot.borrow().is_none()));
+}
+
+#[test]
+fn thanks_prompt_triggers_only_once_after_threshold() {
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-thanks-ctrl-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut ctrl = controller(&dir);
+    ctrl.thanks_store = Some(lightcal::thanks::ThanksStore::new(&dir));
+
+    let base = LocalDate::new(2026, 12, 1).unwrap();
+    ctrl.settings_open = true;
+    assert!(!ctrl.maybe_trigger_thanks_on(base));
+
+    ctrl.settings_open = false;
+    for offset in 0..4 {
+        assert!(!ctrl.maybe_trigger_thanks_on(base.add_days(offset)));
+    }
+    assert!(ctrl.maybe_trigger_thanks_on(base.add_days(4)));
+    assert!(!ctrl.maybe_trigger_thanks_on(base.add_days(5)));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

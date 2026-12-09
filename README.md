@@ -23,7 +23,7 @@ Lightcal 1.3.4 is a small calendar that lives in the Windows tray and the macOS 
 | **Event details** | **Accounts** |
 | ![An expanded event with time, duration, location, calendar, Copy and Open](docs/images/event-details.png) | ![Settings, Accounts tab with a connected Google Calendar and selected calendars](docs/images/settings-accounts.png) |
 | **Koi pond** | **About** |
-| ![Three koi swimming behind the dark calendar grid](docs/images/calendar-koi-dark.png) | ![About Lightcal, version 1.3.3, with the update check and project links](docs/images/about.png) |
+| ![Three koi swimming behind the dark calendar grid](docs/images/calendar-koi-dark.png) | ![About Lightcal, version 1.3.4, with the update check and project links](docs/images/about.png) |
 
 These are headless renders of the real Slint UI (`--render-snapshots`) with sample events; no account was used.
 

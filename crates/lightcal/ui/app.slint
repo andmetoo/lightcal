@@ -1,8 +1,9 @@
 // Lightcal — native desktop calendar UI (Slint).
-// November 2026 design refresh (ADR 0011) · Segoe UI Variable · Calendar 352×432 (352×444 with Larger dates) · Settings 448×432 (448×444 with Larger dates)
+// Readability & tactile refresh · IBM Plex Sans · Calendar 376×456 (376×468 with Larger dates) · Settings 476×456 (476×468 with Larger dates)
 // Modules: theme.slint (tokens), controls.slint (shared controls), types.slint (Rust structs),
 // calendar.slint (CalendarView), settings.slint (SettingsView with About).
 
+import { Palette } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { CalendarView } from "calendar.slint";
 import { SettingsView } from "settings.slint";
@@ -11,6 +12,7 @@ import { CalendarDateSize, MarkColor, DayCellData, MonthViewData, CalendarSource
 
 export { Theme, Motion }
 export { KoiSchool, KoiSwim } from "koi.slint";
+export { ThanksPrompt } from "thanks.slint";
 export { CalendarDateSize, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, SettingsStrings }
 
 export component AppWindow inherits Window {
@@ -34,6 +36,8 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font-family;
     // Aliases Theme.dark so every module reads the active palette.
     in-out property <bool> dark-mode <=> Theme.dark;
+    init => { Palette.color-scheme = root.dark-mode ? ColorScheme.dark : ColorScheme.light; }
+    changed dark-mode => { Palette.color-scheme = root.dark-mode ? ColorScheme.dark : ColorScheme.light; }
     in property <bool> settings-open: false;
     // 0=Calendar, 1=Accounts, 2=App, 3=About
     in property <int> settings-tab: 0;
@@ -262,7 +266,7 @@ export component AppWindow inherits Window {
     in property <bool> show-koi: false;
     // Pond time in seconds (ADR 0013); Rust advances it only while the pond is on screen.
     in property <float> koi-clock;
-    // Standard 14 px, Large 16 px, Larger 18 px (week rows 34 px, popup 444 px tall).
+    // Standard 14.5 px, Large 16.5 px, Larger 18.5 px (week rows 34 px, popup 468 px tall).
     in property <CalendarDateSize> date-size: CalendarDateSize.standard;
     in property <string> label-date-size-text: "Date size";
     in property <string> date-size-standard-label: "Standard";
@@ -385,13 +389,13 @@ export component AppWindow inherits Window {
     callback dismiss-startup-warning();
 
     property <length> calendar-height: Theme.calendar-height(root.date-size);
-    // Keep min/max spanning both Calendar (352) and Settings (448) so Win32 WM_GETMINMAXINFO
+    // Keep min/max spanning both Calendar (376) and Settings (476) so Win32 WM_GETMINMAXINFO
     // never clamps SetWindowPos during a view switch; frameless windows cannot be drag-resized.
-    min-width: 352px;
-    max-width: 448px;
-    min-height: 432px;
-    max-height: 444px;
-    preferred-width: root.settings-open ? 448px : 352px;
+    min-width: 376px;
+    max-width: 476px;
+    min-height: 456px;
+    max-height: 468px;
+    preferred-width: root.settings-open ? 476px : 376px;
     preferred-height: root.calendar-height;
     // macOS software presentation ignores alpha; AppKit clips the outer corners.
     background: root.macos ? (root.settings-open ? Theme.page : Theme.popup) : transparent;
@@ -489,7 +493,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ==================== CALENDAR VIEW (352×432, or 352×444) ====================
+    // ==================== CALENDAR VIEW (376×456, or 376×468) ====================
     if !root.settings-open : CalendarView {
         macos: root.macos;
         width: 100%;
@@ -583,7 +587,7 @@ export component AppWindow inherits Window {
         go-next-event() => { root.calendar-keyboard-nav = false; root.go-next-event(); }
     }
 
-    // ==================== SETTINGS VIEW (448×432 / 448×444) ====================
+    // ==================== SETTINGS VIEW (476×456 / 476×468) ====================
     if root.settings-open : SettingsView {
         macos: root.macos;
         mac-weekday-label: root.mac-weekday-label;
@@ -762,7 +766,9 @@ export component QuitPrompt inherits Window {
                         width: 32px;
                         height: 32px;
                         border-radius: 16px;
-                        background: Theme.warn-bg;
+                        background: Theme.detail-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-line;
                         Icon {
                             name: "warning";
                             size: 16px;

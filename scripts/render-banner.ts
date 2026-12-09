@@ -51,11 +51,11 @@ function shot(name: string): string {
 
 const W = 1280;
 const H = 640;
-// Calendar renders are 352 x 432 logical pixels at 1x.
-const CW = 352;
-const CH = 432;
-const dark = { x: 864, y: 66 };
-const light = { x: 676, y: 142 };
+// Calendar renders are 376 x 456 logical pixels at 1x.
+const CW = 376;
+const CH = 456;
+const dark = { x: 856, y: 54 };
+const light = { x: 656, y: 130 };
 
 // The app icon master (assets/icons/canvas/lightcal-app.svg), 64-unit grid.
 const icon = `

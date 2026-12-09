@@ -1,0 +1,431 @@
+// One-time Thank-You & Quick-Share prompt (Variant A, native centered dialog).
+
+import { Theme, Motion } from "theme.slint";
+import { BrandMark, Button, ControlFrame, Icon } from "controls.slint";
+
+component TactileShareButton inherits Rectangle {
+    in property <string> label;
+    in property <string> alt-label: "";
+    in property <bool> show-alt: false;
+    in property <string> icon-commands: "";
+    in property <string> fill-commands: "";
+    callback clicked();
+
+    height: Theme.control-height;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-control;
+    accessible-role: button;
+    accessible-label: root.show-alt && root.alt-label != "" ? root.alt-label : root.label;
+    accessible-action-default => { root.clicked(); }
+
+    ControlFrame {
+        width: 100%;
+        height: 100%;
+        hovered: touch.has-hover;
+        pressed: touch.pressed;
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+
+        VerticalLayout {
+            alignment: center;
+            if root.show-alt : Icon {
+                name: "check";
+                size: 14px;
+                weight: 2.3;
+                color: Theme.accent;
+            }
+            if !root.show-alt : Rectangle {
+                width: 14px;
+                height: 14px;
+
+                if root.fill-commands != "" : Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    fill: Theme.ink2;
+                    stroke: transparent;
+                    commands: root.fill-commands;
+                }
+
+                if root.icon-commands != "" : Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    fill: transparent;
+                    stroke: Theme.ink2;
+                    stroke-width: 14px * 1.9 / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    commands: root.icon-commands;
+                }
+            }
+        }
+        Text {
+            text: root.show-alt && root.alt-label != "" ? root.alt-label : root.label;
+            font-size: Theme.type-caption;
+            font-weight: root.show-alt ? Theme.weight-semibold : Theme.weight-medium;
+            color: root.show-alt ? Theme.accent : Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ThanksPrompt inherits Window {
+    in property <string> window-title: "Thank you — Lightcal";
+    in property <string> heading: "Thank you for using Lightcal";
+    in property <string> body-1: "I build Lightcal on my own so your desktop stays fast, calm, and free of clutter. Thank you for trying it out and keeping it in your tray.";
+    in property <string> body-2: "A star on GitHub, quick feedback, or sharing with friends helps more than you know. Wishing you a wonderful day ahead!";
+    in property <string> star-label: "Star on GitHub";
+    in property <string> feedback-label: "Feedback (GitHub)";
+    in property <string> reddit-label: "Reddit thread";
+    in property <string> share-heading: "Share link";
+    in property <string> copy-label: "Copy link";
+    in property <string> copied-label: "Copied";
+    in property <bool> link-copied: false;
+    in property <string> once-note: "Shown only once";
+    in property <string> sponsor-label: "Sponsor";
+    in property <string> close-label: "Close";
+
+    callback star();
+    callback feedback();
+    callback reddit();
+    callback share-telegram();
+    callback share-x();
+    callback copy-link();
+    callback sponsor();
+    callback dismiss();
+
+    out property <length> preferred-window-height: content.preferred-height;
+
+    title: root.window-title;
+    width: 444px;
+    height: content.preferred-height;
+    background: Theme.page;
+    default-font-family: Theme.font-family;
+
+    FocusScope {
+        width: parent.width;
+        height: content.preferred-height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+        init => { self.focus(); }
+
+        content := VerticalLayout {
+            // Hero with BrandMark and personal message.
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 20px;
+                padding-bottom: 14px;
+                spacing: 14px;
+                alignment: stretch;
+
+                VerticalLayout {
+                    alignment: start;
+                    padding-top: 2px;
+                    BrandMark {
+                        mark-size: 44px;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    alignment: start;
+
+                    Text {
+                        text: root.heading;
+                        font-size: Theme.type-title;
+                        font-weight: Theme.weight-semibold;
+                        letter-spacing: -0.2px;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.body-1;
+                        font-size: Theme.type-body;
+                        color: Theme.ink2;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.body-2;
+                        font-size: Theme.type-body;
+                        color: Theme.ink2;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Action card: Primary Star + Feedback row, then 2x2 quick share grid.
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-bottom: 16px;
+
+                Rectangle {
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.card-line;
+                    border-radius: Theme.radius-card;
+                    clip: true;
+
+                    VerticalLayout {
+                        padding: 1px;
+
+                        // Row 1: GitHub Star (primary) + Feedback (Issues)
+                        HorizontalLayout {
+                            padding: 11px;
+                            spacing: 8px;
+
+                            // Primary teal Star button
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: Theme.control-height;
+                                border-radius: Theme.radius-control;
+                                background: star-touch.has-hover ? Theme.primary-hover : Theme.primary;
+                                animate background { duration: Motion.quick; easing: ease-out; }
+                                accessible-role: button;
+                                accessible-label: root.star-label;
+                                accessible-action-default => { root.star(); }
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 6px;
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Path {
+                                            width: 13px;
+                                            height: 13px;
+                                            viewbox-width: 24;
+                                            viewbox-height: 24;
+                                            fill: Theme.on-primary;
+                                            commands: "M12 2.5 L14.9 8.4 L21.4 9.3 L16.7 13.9 L17.8 20.4 L12 17.3 L6.2 20.4 L7.3 13.9 L2.6 9.3 L9.1 8.4 Z";
+                                        }
+                                    }
+                                    Text {
+                                        text: root.star-label;
+                                        font-size: Theme.type-caption;
+                                        font-weight: Theme.weight-semibold;
+                                        color: Theme.on-primary;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                star-touch := TouchArea {
+                                    clicked => { root.star(); }
+                                }
+                            }
+
+                            // Secondary tactile Feedback button
+                            Rectangle {
+                                height: Theme.control-height;
+                                width: max(136px, fb-row.preferred-width);
+                                border-radius: Theme.radius-control;
+                                accessible-role: button;
+                                accessible-label: root.feedback-label;
+                                accessible-action-default => { root.feedback(); }
+
+                                ControlFrame {
+                                    width: 100%;
+                                    height: 100%;
+                                    hovered: fb-touch.has-hover;
+                                    pressed: fb-touch.pressed;
+                                }
+                                fb-row := HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+                                    spacing: 6px;
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Path {
+                                            width: 13px;
+                                            height: 13px;
+                                            viewbox-width: 24;
+                                            viewbox-height: 24;
+                                            fill: transparent;
+                                            stroke: Theme.ink2;
+                                            stroke-width: 13px * 2 / 24;
+                                            stroke-line-cap: round;
+                                            commands: "M21 15 A2 2 0 0 1 19 17 L7 17 L3 21 L3 5 A2 2 0 0 1 5 3 L19 3 A2 2 0 0 1 21 5 Z";
+                                        }
+                                    }
+                                    Text {
+                                        text: root.feedback-label;
+                                        font-size: Theme.type-caption;
+                                        font-weight: Theme.weight-medium;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                fb-touch := TouchArea {
+                                    clicked => { root.feedback(); }
+                                }
+                            }
+                        }
+
+                        // Hairline divider
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.line;
+                        }
+
+                        // Row 2: Share link heading + koona.app/lightcal + 2x2 grid
+                        VerticalLayout {
+                            padding: 11px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.share-heading;
+                                    font-size: Theme.type-small;
+                                    font-weight: Theme.weight-medium;
+                                    color: Theme.ink3;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: "koona.app/lightcal";
+                                    font-size: Theme.type-tiny;
+                                    font-weight: Theme.weight-medium;
+                                    color: Theme.ink3;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                TactileShareButton {
+                                    label: "Telegram";
+                                    icon-commands: "M22 2 L11 13 M22 2 L15 22 L11 13 L2 9 Z";
+                                    clicked => { root.share-telegram(); }
+                                }
+                                TactileShareButton {
+                                    label: "X";
+                                    fill-commands: "M3.6 3.5 L9.2 3.5 L20.4 20.5 L14.8 20.5 Z";
+                                    icon-commands: "M19.5 3.5 L4.5 20.5";
+                                    clicked => { root.share-x(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                TactileShareButton {
+                                    label: root.reddit-label;
+                                    fill-commands: "M21 4.4 A1.8 1.8 0 1 1 17.4 4.4 A1.8 1.8 0 1 1 21 4.4 Z M10.2 13.8 A1.4 1.4 0 1 1 7.4 13.8 A1.4 1.4 0 1 1 10.2 13.8 Z M16.6 13.8 A1.4 1.4 0 1 1 13.8 13.8 A1.4 1.4 0 1 1 16.6 13.8 Z";
+                                    icon-commands: "M20.5 14.2 C20.5 17.8 16.7 20.6 12 20.6 C7.3 20.6 3.5 17.8 3.5 14.2 C3.5 10.6 7.3 7.8 12 7.8 C16.7 7.8 20.5 10.6 20.5 14.2 Z M4.4 11.4 C2.7 10.8 1.8 12.1 2.2 13.7 C2.4 14.4 2.9 14.9 3.6 15 M19.6 11.4 C21.3 10.8 22.2 12.1 21.8 13.7 C21.6 14.4 21.1 14.9 20.4 15 M12 7.8 L13.8 3.2 L17.6 4.1 M9 16.8 C10.5 18 13.5 18 15 16.8";
+                                    clicked => { root.reddit(); }
+                                }
+                                TactileShareButton {
+                                    label: root.copy-label;
+                                    alt-label: root.copied-label;
+                                    show-alt: root.link-copied;
+                                    icon-commands: "M9 9 L20 9 A2 2 0 0 1 22 11 L22 20 A2 2 0 0 1 20 22 L11 22 A2 2 0 0 1 9 20 Z M5 15 L4 15 A2 2 0 0 1 2 13 L2 4 A2 2 0 0 1 4 2 L13 2 A2 2 0 0 1 15 4 L15 5";
+                                    clicked => { root.copy-link(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Calm footer matching QuitPrompt: one-time notice + Sponsor + Close.
+            Rectangle {
+                height: 46px;
+                background: Theme.card;
+                Rectangle { y: 0px; width: parent.width; height: 1px; background: Theme.card-line; }
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.once-note;
+                        font-size: Theme.type-small;
+                        color: Theme.ink3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 26px;
+                                width: sponsor-row.preferred-width;
+                                border-radius: Theme.radius-control;
+                                background: sp-touch.pressed ? Theme.press : sp-touch.has-hover ? Theme.hover : transparent;
+                                animate background { duration: Motion.quick; easing: ease-out; }
+                                accessible-role: button;
+                                accessible-label: root.sponsor-label;
+                                accessible-action-default => { root.sponsor(); }
+
+                                sponsor-row := HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 5px;
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon {
+                                            name: "heart";
+                                            size: 13px;
+                                            weight: 0;
+                                            fill-color: Theme.coral;
+                                            color: Theme.coral;
+                                        }
+                                    }
+                                    Text {
+                                        text: root.sponsor-label;
+                                        font-size: Theme.type-caption;
+                                        font-weight: Theme.weight-medium;
+                                        color: sp-touch.has-hover ? Theme.ink : Theme.ink2;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                sp-touch := TouchArea {
+                                    clicked => { root.sponsor(); }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                label: root.close-label;
+                                clicked => { root.dismiss(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

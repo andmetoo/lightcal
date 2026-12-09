@@ -205,9 +205,63 @@ pub fn is_verified_github_url(url: &str) -> bool {
         && (parsed.path() == PATH || parsed.path().starts_with(&format!("{PATH}/")))
 }
 
+/// Official repository, feedback, Reddit announcement, and website addresses. Exact matches.
+pub const GITHUB_REPO_URL: &str = "https://github.com/andmetoo/lightcal";
+pub const FEEDBACK_URL: &str = "https://github.com/andmetoo/lightcal/issues";
+pub const REDDIT_POST_URL: &str =
+    "https://www.reddit.com/r/software/comments/1xm2h04/i_made_lightcal_a_tiny_opensource_tray_calendar/";
+pub const WEBSITE_URL: &str = "https://koona.app";
+pub const SHARE_URL: &str = "https://koona.app/lightcal";
+
 /// GitHub Sponsors pages for the maintainer (monthly and one-time). Exact matches only.
 pub const SPONSOR_URL: &str = "https://github.com/sponsors/andmetoo";
 pub const SPONSOR_ONCE_URL: &str = "https://github.com/sponsors/andmetoo?frequency=one-time";
+
+/// Builds a strict Telegram share intent URL for `SHARE_URL`.
+pub fn telegram_share_url(text: &str) -> String {
+    let mut uri = url::Url::parse("https://t.me/share/url").expect("valid base URL");
+    uri.query_pairs_mut()
+        .append_pair("url", SHARE_URL)
+        .append_pair("text", text);
+    uri.into()
+}
+
+/// Builds a strict X (Twitter) share intent URL for `SHARE_URL`.
+pub fn x_share_url(text: &str) -> String {
+    let mut uri = url::Url::parse("https://x.com/intent/post").expect("valid base URL");
+    uri.query_pairs_mut()
+        .append_pair("text", text)
+        .append_pair("url", SHARE_URL);
+    uri.into()
+}
+
+fn is_allowed_share_intent(uri: &url::Url) -> bool {
+    let valid_target = matches!(
+        (uri.host_str(), uri.path()),
+        (Some("t.me"), "/share/url") | (Some("x.com"), "/intent/post")
+    );
+    if !valid_target {
+        return false;
+    }
+    let mut has_url = false;
+    for (k, v) in uri.query_pairs() {
+        match k.as_ref() {
+            "url" => {
+                if v != SHARE_URL {
+                    return false;
+                }
+                has_url = true;
+            }
+            "text" => {
+                if v.chars().any(char::is_control) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    has_url
+}
 
 pub fn is_allowed_external_link(url: &str) -> bool {
     if let Ok(uri) = url::Url::parse(url) {
@@ -218,13 +272,17 @@ pub fn is_allowed_external_link(url: &str) -> bool {
             && ((uri.host_str() == Some("login.microsoftonline.com")
                 && uri.path() == "/common/oauth2/v2.0/authorize")
                 || (uri.host_str() == Some("accounts.google.com")
-                    && uri.path() == "/o/oauth2/v2/auth"))
+                    && uri.path() == "/o/oauth2/v2/auth")
+                || is_allowed_share_intent(&uri))
         {
             return true;
         }
     }
-    url == "https://github.com/andmetoo/lightcal"
-        || url == "https://koona.app"
+    url == GITHUB_REPO_URL
+        || url == FEEDBACK_URL
+        || url == REDDIT_POST_URL
+        || url == WEBSITE_URL
+        || url == SHARE_URL
         || url == SPONSOR_URL
         || url == SPONSOR_ONCE_URL
         || url == "ms-settings:privacy-calendar"
@@ -395,7 +453,8 @@ mod tests {
         assert!(is_allowed_external_link(
             "https://github.com/andmetoo/lightcal"
         ));
-        assert!(is_allowed_external_link("https://koona.app"));
+        assert!(is_allowed_external_link(WEBSITE_URL));
+        assert!(is_allowed_external_link(SHARE_URL));
         assert!(is_allowed_external_link(
             "https://github.com/andmetoo/lightcal/releases/tag/v0.5.0"
         ));
@@ -421,6 +480,30 @@ mod tests {
         ));
         assert!(!is_allowed_external_link("https://malicious.site"));
         assert!(!is_allowed_external_link("cmd.exe"));
+
+        assert!(is_allowed_external_link(FEEDBACK_URL));
+        assert!(is_allowed_external_link(REDDIT_POST_URL));
+        let tg = telegram_share_url("Try Lightcal!");
+        let x = x_share_url("Try Lightcal!");
+        assert!(tg.contains("koona.app%2Flightcal"));
+        assert!(x.contains("koona.app%2Flightcal"));
+        assert!(is_allowed_external_link(&tg));
+        assert!(is_allowed_external_link(&x));
+        assert!(!is_allowed_external_link(
+            "https://t.me/share/url?url=https://koona.app&text=hi"
+        ));
+        assert!(!is_allowed_external_link(
+            "https://t.me/share/url?url=https://evil.example&text=hi"
+        ));
+        assert!(!is_allowed_external_link(
+            "https://x.com/intent/post?url=https://koona.app/lightcal&extra=1"
+        ));
+        assert!(!is_allowed_external_link(
+            "https://x.com/other/post?url=https://koona.app/lightcal"
+        ));
+        assert!(!is_allowed_external_link(
+            "https://t.me:8443/share/url?url=https://koona.app"
+        ));
     }
 
     #[test]

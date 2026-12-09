@@ -1534,6 +1534,61 @@ pub unsafe fn apply_window_chrome(
     outcome
 }
 
+/// Applies `DWMWA_USE_IMMERSIVE_DARK_MODE` to any unowned top-level window of the current
+/// process whose title matches `title` (used for native-frame auxiliary dialogs).
+#[cfg(windows)]
+pub fn apply_titlebar_dark_mode_by_title(title: &str, dark_mode: bool) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindow, GetWindowTextW, GetWindowThreadProcessId, GW_OWNER,
+    };
+
+    struct Target<'a> {
+        title: &'a str,
+        value: i32,
+    }
+
+    unsafe extern "system" fn apply(hwnd: HWND, data: LPARAM) -> i32 {
+        // SAFETY: `data` points to `Target` on the caller stack for the duration of `EnumWindows`.
+        let target = unsafe { &*(data as *const Target<'_>) };
+        let mut pid = 0;
+        // SAFETY: reads window metadata and sets an immersive dark-mode integer attribute on a live owned HWND.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != GetCurrentProcessId() || !GetWindow(hwnd, GW_OWNER).is_null() {
+                return 1;
+            }
+            let mut title_buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
+            if len > 0
+                && title_buf[..len as usize]
+                    .iter()
+                    .copied()
+                    .eq(target.title.encode_utf16())
+            {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                    &target.value as *const i32 as *const _,
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+        }
+        1
+    }
+
+    let target = Target {
+        title,
+        value: i32::from(dark_mode),
+    };
+    // SAFETY: `apply` only reads window titles/PIDs and sets a DWM integer attribute while `target` stays valid.
+    unsafe {
+        EnumWindows(Some(apply), &target as *const Target<'_> as LPARAM);
+    }
+}
+
 /// Brings this application's active window to the foreground on Windows.
 pub fn bring_to_foreground() {
     #[cfg(windows)]
@@ -1683,7 +1738,7 @@ mod tests {
             0
         );
         // Settings, then the calendar: each a single change, exactly where asked.
-        for (width, height) in [(448.0, 432.0), (352.0, 432.0)] {
+        for (width, height) in [(476.0, 456.0), (376.0, 456.0)] {
             let before = changes.get();
             assert!(unsafe { position_window_by_tray(hwnd, width, height) });
             assert_eq!(changes.get() - before, 1, "{width} × {height} in one step");
@@ -1692,8 +1747,8 @@ mod tests {
             unsafe { SetWindowSubclass(hwnd, Some(clamp), CLAMP_ID, 0) },
             0
         );
-        assert!(!unsafe { position_window_by_tray(hwnd, 448.0, 432.0) });
-        assert!(!unsafe { position_window_by_tray(std::ptr::null_mut(), 448.0, 432.0) });
+        assert!(!unsafe { position_window_by_tray(hwnd, 476.0, 456.0) });
+        assert!(!unsafe { position_window_by_tray(std::ptr::null_mut(), 476.0, 456.0) });
         unsafe {
             RemoveWindowSubclass(hwnd, Some(clamp), CLAMP_ID);
             RemoveWindowSubclass(hwnd, Some(count), COUNT_ID);

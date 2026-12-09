@@ -105,6 +105,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         google_error: String::new(),
         microsoft_error: String::new(),
         ics_feed_errors: Default::default(),
+        thanks_store: None,
         agenda: Default::default(),
         last_refreshed: None,
         // Snapshots are never on screen, so headers render settled.
@@ -116,16 +117,16 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         window: window_handle,
     };
 
-    // 1. Compact Dark (352×432)
+    // 1. Compact Dark (376×456)
     ctrl.prefs.theme = ThemePreference::Dark;
     ctrl.settings_open = false;
     ctrl.sync_to_ui(&ui);
-    helper.render_to_png(&out_dir.join("01-compact-dark.png"), 352, 432)?;
+    helper.render_to_png(&out_dir.join("01-compact-dark.png"), 376, 456)?;
 
-    // 2. Compact Light (352×432)
+    // 2. Compact Light (376×456)
     ctrl.prefs.theme = ThemePreference::Light;
     ctrl.sync_to_ui(&ui);
-    helper.render_to_png(&out_dir.join("02-compact-light.png"), 352, 432)?;
+    helper.render_to_png(&out_dir.join("02-compact-light.png"), 376, 456)?;
 
     render_settings_snapshots(&mut ctrl, &ui, &helper, out_dir)?;
 
@@ -328,7 +329,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
     ];
     ctrl.provider.occurrences.extend(nov_occurrences);
 
-    // 14. Compact Dark Next Month (Nov 2026, 352×432)
+    // 14. Compact Dark Next Month (Nov 2026, 376×456)
     ctrl.prefs.set_locale(LocaleCode::En);
     ctrl.prefs.theme = ThemePreference::Dark;
     ctrl.settings_open = false;
@@ -336,18 +337,18 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
     ctrl.cal_state
         .select_date(LocalDate::new(2026, 11, 12).unwrap());
     ctrl.sync_to_ui(&ui);
-    helper.render_to_png(&out_dir.join("14-compact-dark-next-month.png"), 352, 432)?;
+    helper.render_to_png(&out_dir.join("14-compact-dark-next-month.png"), 376, 456)?;
 
-    // 15. Compact Light Next Month (Nov 2026, 352×432)
+    // 15. Compact Light Next Month (Nov 2026, 376×456)
     ctrl.prefs.theme = ThemePreference::Light;
     ctrl.sync_to_ui(&ui);
-    helper.render_to_png(&out_dir.join("15-compact-light-next-month.png"), 352, 432)?;
+    helper.render_to_png(&out_dir.join("15-compact-light-next-month.png"), 376, 456)?;
 
     // Reset back to October 2026
     ctrl.cal_state.navigate_months(-1);
     ctrl.cal_state.select_date(anchor.add_days(1));
 
-    // 16. Compact Dark in Russian (352×432)
+    // 16. Compact Dark in Russian (376×456)
     ctrl.prefs.set_locale(LocaleCode::Ru);
     ctrl.prefs.theme = ThemePreference::Dark;
     if let Some(occ) = ctrl
@@ -383,9 +384,9 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         src.name = "Личное".to_string();
     }
     ctrl.sync_to_ui(&ui);
-    helper.render_to_png(&out_dir.join("16-compact-ru-dark.png"), 352, 432)?;
+    helper.render_to_png(&out_dir.join("16-compact-ru-dark.png"), 376, 456)?;
 
-    // 17. Compact Dark in Japanese (352×432)
+    // 17. Compact Dark in Japanese (376×456)
     ctrl.prefs.set_locale(LocaleCode::Ja);
     if let Some(occ) = ctrl
         .provider
@@ -420,9 +421,9 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         src.name = "個人".to_string();
     }
     ctrl.sync_to_ui(&ui);
-    helper.render_to_png(&out_dir.join("17-compact-ja-dark.png"), 352, 432)?;
+    helper.render_to_png(&out_dir.join("17-compact-ja-dark.png"), 376, 456)?;
 
-    // 18. Compact Light in Spanish (352×432)
+    // 18. Compact Light in Spanish (376×456)
     ctrl.prefs.set_locale(LocaleCode::Es);
     ctrl.prefs.theme = ThemePreference::Light;
     if let Some(occ) = ctrl
@@ -458,7 +459,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         src.name = "Personal".to_string();
     }
     ctrl.sync_to_ui(&ui);
-    helper.render_to_png(&out_dir.join("18-compact-es-light.png"), 352, 432)?;
+    helper.render_to_png(&out_dir.join("18-compact-es-light.png"), 376, 456)?;
 
     // Regression evidence: all three settings modes use the actual shell renderer.
     ctrl.prefs.set_locale(LocaleCode::Ru);
@@ -472,15 +473,15 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         ctrl.sync_to_ui(&ui);
         helper.render_to_png(
             &out_dir.join(format!("19-calendar-settings-{}.png", theme.as_str())),
-            448,
-            432,
+            476,
+            456,
         )?;
         ctrl.prefs.tray_icon_monochrome = true;
         ctrl.sync_to_ui(&ui);
         helper.render_to_png(
             &out_dir.join(format!("19-calendar-settings-{}-mono.png", theme.as_str())),
-            448,
-            432,
+            476,
+            456,
         )?;
     }
 
@@ -544,8 +545,8 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
             );
             helper.render_to_png(
                 &out_dir.join(format!("20-account-{}-{name}.png", theme.as_str())),
-                448,
-                432,
+                476,
+                456,
             )?;
         }
     }
@@ -591,14 +592,49 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
                     theme.as_str(),
                     if partial { "partial" } else { "denied" }
                 )),
-                448,
-                432,
+                476,
+                456,
             )?;
         }
     }
     render_calendar_boards(&mut ctrl, &ui, &helper, out_dir)?;
     render_local_event_boards(&mut ctrl, &ui, &helper, out_dir)?;
+    drop(ctrl);
+    drop(ui);
+    render_thanks_boards(&helper, out_dir)?;
     let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+/// One-time Thank-You & Quick-Share dialog across themes, locales, and Copied state.
+fn render_thanks_boards(helper: &HeadlessPlatform, out_dir: &Path) -> std::io::Result<()> {
+    let prompt = crate::ThanksPrompt::new().expect("Failed to create headless ThanksPrompt");
+    prompt.global::<crate::Motion>().set_enabled(false);
+    prompt.show().expect("Failed to show headless ThanksPrompt");
+    for (name, locale, dark, copied) in [
+        ("thanks-light.png", LocaleCode::En, false, false),
+        ("thanks-dark.png", LocaleCode::En, true, false),
+        ("thanks-ru-light.png", LocaleCode::Ru, false, false),
+        ("thanks-ru-dark.png", LocaleCode::Ru, true, false),
+        ("thanks-de-light.png", LocaleCode::De, false, false),
+        ("thanks-ja-dark.png", LocaleCode::Ja, true, false),
+        ("thanks-copied-light.png", LocaleCode::En, false, true),
+    ] {
+        let theme = prompt.global::<crate::Theme>();
+        theme.set_dark(dark);
+        let font = if cfg!(target_os = "macos") && locale == LocaleCode::Ja {
+            "Hiragino Sans"
+        } else {
+            "IBM Plex Sans"
+        };
+        theme.set_font_family(font.into());
+        crate::populate_thanks_prompt(&prompt, locale);
+        prompt.set_link_copied(copied);
+        helper.window.set_size(slint::PhysicalSize::new(444, 380));
+        helper.window.draw_if_needed(|_| {});
+        let h = (prompt.get_preferred_window_height().ceil() as u32).max(320);
+        helper.render_to_png(&out_dir.join(name), 444, h)?;
+    }
     Ok(())
 }
 
@@ -753,7 +789,7 @@ fn render_local_event_boards(
     ctrl.prefs.set_locale(LocaleCode::En);
     let shot = |ctrl: &AppController, name: &str| {
         ctrl.sync_to_ui(ui);
-        helper.render_to_png(&out_dir.join(format!("local-{name}.png")), 352, 432)
+        helper.render_to_png(&out_dir.join(format!("local-{name}.png")), 376, 456)
     };
 
     // The Dentist sample is tomorrow: details, then its delete question.
@@ -822,8 +858,8 @@ fn render_local_event_boards(
         ctrl.sync_to_ui(ui);
         helper.render_to_png(
             &out_dir.join(format!("local-settings-{name}.png")),
-            448,
-            432,
+            476,
+            456,
         )
     };
     ctrl.local = LocalEvents::in_memory(samples(today));
@@ -887,7 +923,7 @@ fn render_calendar_boards(
     ctrl.agenda.now_override = Some(calendar_core::local_minutes(today, 14 * 60 + 5));
     let shot = |ctrl: &AppController, name: &str| {
         ctrl.sync_to_ui(ui);
-        helper.render_to_png(&out_dir.join(format!("calendar-{name}.png")), 352, 432)
+        helper.render_to_png(&out_dir.join(format!("calendar-{name}.png")), 376, 456)
     };
 
     ctrl.prefs.set_locale(LocaleCode::En);
@@ -978,7 +1014,7 @@ fn render_calendar_boards(
     shot(ctrl, "chip-detail-light")?;
     ctrl.agenda.expanded = None;
 
-    // Date size (DateSize boards): Large keeps 352 × 432, Larger is 352 × 444.
+    // Date size (DateSize boards): Large keeps 376 × 456, Larger is 376 × 468.
     for (size, theme) in [
         (DateSize::Large, ThemePreference::Light),
         (DateSize::Larger, ThemePreference::Light),
@@ -989,7 +1025,7 @@ fn render_calendar_boards(
         ctrl.sync_to_ui(ui);
         helper.render_to_png(
             &out_dir.join(format!("calendar-{}-{}.png", size.as_str(), theme.as_str())),
-            352,
+            376,
             crate::calendar_height(ui) as u32,
         )?;
     }
@@ -1113,8 +1149,8 @@ fn render_settings_snapshots(
             ctrl.sync_to_ui(ui);
             helper.render_to_png(
                 &out_dir.join(format!("settings-{name}-{}.png", theme.as_str())),
-                448,
-                432,
+                476,
+                456,
             )?;
         }
         Ok(())
@@ -1280,7 +1316,7 @@ fn render_settings_snapshots(
         ctrl.prefs.theme = ThemePreference::Light;
         ctrl.sync_to_ui(ui);
         // Lay the tab out at settings size before scrolling it.
-        helper.window.set_size(slint::PhysicalSize::new(448, 432));
+        helper.window.set_size(slint::PhysicalSize::new(476, 456));
         helper.window.draw_if_needed(|_| {});
         let scroll = |delta_y| {
             ui.window()
@@ -1296,8 +1332,8 @@ fn render_settings_snapshots(
                 "settings-calendar-end-light-{}.png",
                 locale.as_str()
             )),
-            448,
-            432,
+            476,
+            456,
         )?;
         scroll(1000.0);
     }
@@ -1322,8 +1358,8 @@ fn render_settings_snapshots(
                         theme.as_str(),
                         locale.as_str()
                     )),
-                    448,
-                    432,
+                    476,
+                    456,
                 )?;
             }
         }
@@ -1337,8 +1373,8 @@ fn render_settings_snapshots(
                 "settings-accounts-first-run-light-{}.png",
                 locale.as_str()
             )),
-            448,
-            432,
+            476,
+            456,
         )?;
         ctrl.settings_tab = 2;
         ctrl.provider.sources = base_provider.sources.clone();
@@ -1350,8 +1386,8 @@ fn render_settings_snapshots(
                 "settings-app-shortcut-conflict-light-{}.png",
                 locale.as_str()
             )),
-            448,
-            432,
+            476,
+            456,
         )?;
     }
 
@@ -1365,8 +1401,8 @@ fn render_settings_snapshots(
     ctrl.sync_to_ui(ui);
     helper.render_to_png(
         &out_dir.join("settings-app-language-menu-light-zh-Hans.png"),
-        448,
-        432,
+        476,
+        456,
     )?;
     ui.set_snapshot_open_menu(0);
 

@@ -258,6 +258,9 @@ function packagePortableArchive(): void {
   for (const doc of ["LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"]) {
     if (existsSync(join(ROOT, doc))) copyFileSync(join(ROOT, doc), join(stage, doc));
   }
+  const fontLicense = join(ROOT, "crates/lightcal/assets/fonts/ibm-plex-sans/LICENSE.txt");
+  if (!existsSync(fontLicense)) throw new Error(`Missing bundled font license: ${fontLicense}`);
+  copyFileSync(fontLicense, join(stage, "IBM-Plex-Sans-LICENSE.txt"));
 
   const zip = join(DIST_DIR, `${name}.zip`);
   if (process.platform === "win32") {

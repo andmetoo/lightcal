@@ -1,10 +1,9 @@
-// Compact calendar popup, 352 × 432, or 352 × 444 with Larger dates (design/canvas Main, CalendarDetail and
-// CalendarDark boards, `.lc` styles). AppWindow forwards its data and callbacks.
+// Compact calendar popup, 376 × 456, or 376 × 468 with Larger dates. AppWindow forwards its data and callbacks.
 //
-// Layout: 12 px side and bottom padding; a 44 px header; a 24 px weekday row;
+// Layout: 14 px side padding, 10 px bottom inset; a 44 px header; a 22 px weekday row;
 // six 32 px week rows; a hairline; the agenda header; a scrolling agenda.
-// Date size (Theme.day-font and friends): Standard 14 px and Large 16 px dates use the
-// 32 px rows; Larger 18 px dates use 30 px tiles in 34 px rows and a 444 px popup.
+// Date size (Theme.day-font and friends): Standard 14.5 px and Large 16.5 px dates use
+// 32 px rows; Larger 18.5 px dates use 32 px tiles in 34 px rows and a 468 px popup.
 
 import { Theme, Motion } from "theme.slint";
 import { FadeIn, Icon, IconButton, TextButton } from "controls.slint";
@@ -12,22 +11,24 @@ import { KoiPond } from "koi.slint";
 import { EventEditor, EditorPanel } from "editor.slint";
 import { CalendarDateSize, DayCellData, AgendaEventItem, AgendaChipRow, ShadedBand, LocalEditorText } from "types.slint";
 
-// Inline accent action inside the event details (.gb): 24 px, accent 12/500.
+// Tactile inline action inside event details: 22 px neutral plate with optional crossfade.
 component DetailAction inherits Rectangle {
     in property <string> label;
     // A second label that crossfades in place of the first (Copy → Copied, ADR 0016).
     in property <string> alt-label;
     in property <bool> show-alt: false;
     in property <bool> external: false;
-    // Delete (.gb.del): error ink.
+    // Delete action: semantic error border/ink.
     in property <bool> danger: false;
     in property <string> accessible-name;
     callback clicked();
 
-    height: 24px;
+    height: 22px;
     width: self.preferred-width;
     border-radius: Theme.radius-control;
-    background: touch.has-hover ? Theme.press : transparent;
+    border-width: 1px;
+    border-color: root.danger ? Theme.err : Theme.control-line;
+    background: touch.pressed ? Theme.press : (touch.has-hover ? Theme.hover : Theme.control);
     animate background { duration: Motion.quick; easing: ease-out; }
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name
@@ -35,8 +36,8 @@ component DetailAction inherits Rectangle {
     accessible-action-default => { root.clicked(); }
 
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
+        padding-left: 7px;
+        padding-right: 7px;
         spacing: 4px;
         alignment: center;
         // One slot as wide as the longer label, so the swap never shifts the actions.
@@ -46,9 +47,10 @@ component DetailAction inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.label;
-                font-size: Theme.type-caption;
-                font-weight: Theme.weight-medium;
-                color: root.danger ? Theme.err : Theme.accent;
+                font-size: Theme.type-small;
+                font-weight: Theme.weight-semibold;
+                color: root.danger ? Theme.err : Theme.ink;
+                horizontal-alignment: center;
                 vertical-alignment: center;
                 opacity: root.show-alt ? 0 : 1;
                 animate opacity { duration: Motion.fade; easing: ease-in-out; }
@@ -57,9 +59,10 @@ component DetailAction inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.alt-label;
-                font-size: Theme.type-caption;
-                font-weight: Theme.weight-medium;
+                font-size: Theme.type-small;
+                font-weight: Theme.weight-semibold;
                 color: Theme.accent;
+                horizontal-alignment: center;
                 vertical-alignment: center;
                 opacity: root.show-alt ? 1 : 0;
                 animate opacity { duration: Motion.fade; easing: ease-in-out; }
@@ -173,7 +176,7 @@ component EventDetails inherits FadeIn {
             }
             HorizontalLayout {
                 spacing: 6px;
-                height: root.event.is-local ? 16px : 22px;
+                height: root.event.is-local ? 18px : 24px;
                 VerticalLayout {
                     alignment: center;
                     Rectangle {
@@ -269,21 +272,21 @@ component EventDetails inherits FadeIn {
     }
 }
 
-// One timed agenda row: 2.5×15 bar, 70 px time range, title, badge.
+// One timed agenda row: 3×15 bar, 78 px time range, title, badge.
 component AgendaRow inherits Rectangle {
     in property <AgendaEventItem> event;
     in property <string> now-label;
     callback clicked();
 
-    height: 30px;
+    height: 29px;
     border-top-left-radius: Theme.radius-control;
     border-top-right-radius: Theme.radius-control;
     border-bottom-left-radius: root.event.expanded ? 0px : Theme.radius-control;
     border-bottom-right-radius: root.event.expanded ? 0px : Theme.radius-control;
     border-width: !root.event.expanded && root.event.is-now ? 1px : 0px;
-    border-color: Theme.accent-border;
+    border-color: Theme.card-line;
     background: root.event.expanded ? transparent
-        : root.event.is-now ? Theme.accent-soft
+        : root.event.is-now ? Theme.card
         : (touch.has-hover ? Theme.hover : transparent);
     animate background { duration: Motion.quick; easing: ease-out; }
     animate border-bottom-left-radius, border-bottom-right-radius { duration: Motion.move; easing: ease-out; }
@@ -298,44 +301,42 @@ component AgendaRow inherits Rectangle {
         padding-right: 7px;
         spacing: 8px;
 
-        // Past rows dim their text only: a faded bar would lose its contrast.
+        // Past rows dim their ink tokens only: a faded bar would lose its contrast.
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 2.5px;
+                width: 3px;
                 height: 15px;
-                border-radius: 1.25px;
+                border-radius: 1.5px;
                 background: Theme.mark(root.event.swatch);
             }
         }
         Text {
-            width: 70px;
-            opacity: root.event.dimmed ? 0.52 : 1;
+            width: 78px;
             text: root.event.time-label;
             font-size: Theme.type-caption;
             font-weight: Theme.weight-medium;
-            color: Theme.ink2;
+            color: root.event.dimmed ? Theme.ink-dim : Theme.ink2;
             vertical-alignment: center;
             overflow: elide;
         }
         Text {
             horizontal-stretch: 1;
-            opacity: root.event.dimmed ? 0.52 : 1;
             text: root.event.title;
             font-size: Theme.type-body;
             font-weight: root.event.is-now || root.event.expanded ? Theme.weight-semibold : Theme.weight-regular;
-            color: Theme.ink;
+            color: root.event.dimmed ? Theme.ink-dim : Theme.ink;
             vertical-alignment: center;
             overflow: elide;
         }
         if root.event.is-now : VerticalLayout {
             alignment: center;
             Rectangle {
-                height: 18px;
-                width: now-row.preferred-width + 12px;
-                border-radius: 9px;
+                height: 21px;
+                width: now-row.preferred-width + 14px;
+                border-radius: 10.5px;
                 border-width: 1px;
-                border-color: Theme.accent-border;
+                border-color: Theme.card-line;
                 background: Theme.card;
                 now-row := HorizontalLayout {
                     spacing: 4px;
@@ -343,9 +344,9 @@ component AgendaRow inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 5px;
-                            height: 5px;
-                            border-radius: 2.5px;
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
                             background: Theme.accent;
                         }
                     }
@@ -353,18 +354,17 @@ component AgendaRow inherits Rectangle {
                         text: root.now-label;
                         font-size: Theme.type-small;
                         font-weight: Theme.weight-semibold;
-                        color: Theme.accent;
+                        color: Theme.ink;
                         vertical-alignment: center;
                     }
                 }
             }
         }
         if !root.event.is-now && root.event.badge != "" : Text {
-            opacity: root.event.dimmed ? 0.52 : 1;
             text: root.event.badge;
             font-size: Theme.type-small;
             font-weight: Theme.weight-medium;
-            color: Theme.ink2;
+            color: root.event.dimmed ? Theme.ink-dim : Theme.ink2;
             vertical-alignment: center;
         }
     }
@@ -374,16 +374,16 @@ component AgendaRow inherits Rectangle {
     }
 }
 
-// All-day chip: 23 px, soft border, dot and title.
+// All-day chip: 24 px, crisp border, dot and title.
 component AllDayChip inherits Rectangle {
     in property <AgendaEventItem> event;
     callback clicked();
 
-    height: 23px;
-    width: min(self.preferred-width, 320px);
+    height: 24px;
+    width: min(self.preferred-width, 344px);
     border-radius: Theme.radius-control;
     border-width: 1px;
-    border-color: root.event.expanded ? Theme.accent-border : Theme.chip-line;
+    border-color: root.event.expanded ? Theme.accent : Theme.chip-line;
     background: root.event.expanded ? Theme.detail-bg
         : (touch.has-hover ? Theme.hover : Theme.chip);
     animate background, border-color { duration: Motion.quick; easing: ease-out; }
@@ -392,21 +392,21 @@ component AllDayChip inherits Rectangle {
     accessible-expanded: root.event.expanded;
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: 9px;
+        padding-right: 9px;
         spacing: 6px;
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
                 background: Theme.mark(root.event.swatch);
             }
         }
         Text {
             text: root.event.title;
-            font-size: Theme.type-caption;
+            font-size: Theme.type-small;
             font-weight: Theme.weight-medium;
             color: Theme.ink;
             vertical-alignment: center;
@@ -539,8 +539,8 @@ export component CalendarView inherits Rectangle {
     property <length> wheel-travel: 0px;
     // Cooldown on macOS so trackpad smooth-scroll momentum steps one month per flick.
     property <bool> scroll-cooldown: false;
-    property <length> content-x: 12px;
-    property <length> content-width: root.width - 24px;
+    property <length> content-x: 14px;
+    property <length> content-width: root.width - 28px;
     property <length> day-font: Theme.day-font(root.date-size);
     property <length> tile-height: Theme.day-tile-height(root.date-size);
     property <length> row-height: Theme.week-row-height(root.date-size);
@@ -575,7 +575,7 @@ export component CalendarView inherits Rectangle {
 
         HorizontalLayout {
             horizontal-stretch: 1;
-            spacing: 5px;
+            spacing: 6px;
             alignment: start;
             if root.year-first : Text {
                 text: root.year-text;
@@ -617,12 +617,16 @@ export component CalendarView inherits Rectangle {
             today-button := Rectangle {
                 x: 0px;
                 y: (parent.height - self.height) / 2;
-                height: 24px;
+                height: 26px;
                 width: today-label-row.preferred-width;
                 border-radius: Theme.radius-control;
                 border-width: 1px;
-                border-color: Theme.accent-border;
-                background: (today-touch.pressed || today-touch.has-hover) ? Theme.accent-border : Theme.accent-soft;
+                border-color: Theme.control-line;
+                background: today-touch.pressed ? Theme.press
+                    : (today-touch.has-hover ? Theme.hover : Theme.control);
+                drop-shadow-blur: today-touch.pressed ? 0px : 2px;
+                drop-shadow-offset-y: today-touch.pressed ? 0px : 1px;
+                drop-shadow-color: Theme.card-shadow;
                 animate background { duration: Motion.quick; easing: ease-out; }
                 visible: today-slot.width > 0px;
                 accessible-role: button;
@@ -636,11 +640,21 @@ export component CalendarView inherits Rectangle {
                 today-label-row := HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
                     Text {
                         text: root.today-button-label;
                         font-size: Theme.type-caption;
-                        font-weight: Theme.weight-medium;
-                        color: Theme.accent;
+                        font-weight: Theme.weight-semibold;
+                        color: Theme.ink;
                         vertical-alignment: center;
                         horizontal-alignment: center;
                     }
@@ -662,8 +676,8 @@ export component CalendarView inherits Rectangle {
             clicked => { root.next-month(); }
         }
         HorizontalLayout {
-            padding-left: 4px;
-            padding-right: 4px;
+            padding-left: 3px;
+            padding-right: 3px;
             VerticalLayout {
                 alignment: center;
                 Rectangle {
@@ -708,14 +722,14 @@ export component CalendarView inherits Rectangle {
         }
     }
 
-    // ---------- Weekday row and grid (24 + 6 × row-height) ----------
+    // ---------- Weekday row and grid (22 + 6 × row-height) ----------
     grid := TouchArea {
         x: root.content-x;
         y: Theme.header-height;
         width: root.content-width;
-        height: 24px + 6 * root.row-height;
+        height: 22px + 6 * root.row-height;
 
-        property <length> lead: root.show-week-numbers ? 24px : 0px;
+        property <length> lead: root.show-week-numbers ? 26px : 0px;
         property <length> col-width: (self.width - self.lead) / 7;
 
         scroll-event(event) => {
@@ -775,10 +789,10 @@ export component CalendarView inherits Rectangle {
             x: grid.lead + col * grid.col-width;
             y: 0px;
             width: grid.col-width;
-            height: 24px;
+            height: 22px;
             text: wd;
             font-size: Theme.type-small;
-            font-weight: Theme.weight-medium;
+            font-weight: Theme.weight-semibold;
             color: Theme.ink3;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -787,9 +801,9 @@ export component CalendarView inherits Rectangle {
         // One hover highlight for the whole grid, under the selected day, Today and the
         // numbers, so it slides beneath them.
         if root.hover-opacity > 0 : Rectangle {
-            x: grid.lead + root.hover-col * grid.col-width + (grid.col-width - 36px) / 2;
-            y: 24px + root.hover-row * root.row-height + (root.row-height - root.tile-height) / 2;
-            width: 36px;
+            x: grid.lead + root.hover-col * grid.col-width + (grid.col-width - 38px) / 2;
+            y: 22px + root.hover-row * root.row-height + (root.row-height - root.tile-height) / 2;
+            width: 38px;
             height: root.tile-height;
             border-radius: Theme.radius-day;
             background: Theme.hover;
@@ -799,7 +813,7 @@ export component CalendarView inherits Rectangle {
         for row in [0, 1, 2, 3, 4, 5] : Rectangle {
             x: 0px;
             opacity: root.month-fade;
-            y: 24px + row * root.row-height;
+            y: 22px + row * root.row-height;
             width: grid.width;
             height: root.row-height;
 
@@ -807,7 +821,7 @@ export component CalendarView inherits Rectangle {
             if root.show-week-numbers : Text {
                 x: 0px;
                 y: root.number-center-in-row + 2px - 8px;
-                width: 24px;
+                width: 26px;
                 height: 16px;
                 text: root.iso-weeks[row];
                 font-size: Theme.type-tiny;
@@ -825,13 +839,13 @@ export component CalendarView inherits Rectangle {
                 property <bool> today-selected: self.cell.is-today && self.cell.is-selected;
                 property <bool> today-resting: self.cell.is-today && !self.cell.is-selected;
                 property <bool> other-selected: !self.cell.is-today && self.cell.is-selected;
-                // Consistent vertical rhythm for numerals and 3.5 px dots across every day.
-                property <length> dots-y: self.height - 5.5px;
-                property <length> number-center: self.dots-y - 2.5px - root.day-font / 2;
+                // Consistent vertical rhythm for numerals and 4 px dots across every day.
+                property <length> dots-y: self.height - (pill.today-resting ? 7.5px : 7px);
+                property <length> number-center: self.dots-y - 3px - root.day-font / 2;
 
-                x: grid.lead + col * grid.col-width + (grid.col-width - 36px) / 2;
+                x: grid.lead + col * grid.col-width + (grid.col-width - 38px) / 2;
                 y: (root.row-height - root.tile-height) / 2;
-                width: 36px;
+                width: 38px;
                 height: root.tile-height;
                 accessible-role: button;
                 accessible-label: self.cell.accessible-label;
@@ -850,18 +864,21 @@ export component CalendarView inherits Rectangle {
                 }
 
                 // Clean day tile surface:
-                // - Today (selected): solid coral squircle (no dark top band, no stray underline)
-                // - Today (resting): soft coral wash with hairline coral rim
+                // - Today (selected): solid deepened coral squircle + pure white numeral
+                // - Today (resting): neutral card plate + 1.5 px coral outline + neutral ink
                 // - Other day (selected): crisp solid ink squircle
                 Rectangle {
                     border-radius: Theme.radius-day;
-                    border-width: pill.today-resting ? 1px
+                    border-width: pill.today-resting ? 1.5px
                         : (root.editor-open && pill.other-selected ? 1px : 0px);
-                    border-color: pill.today-resting ? Theme.coral-soft-line : Theme.toggle-off;
-                    background: pill.today-selected ? Theme.coral
-                        : pill.today-resting ? Theme.coral-soft
+                    border-color: pill.today-resting ? Theme.coral-ring : Theme.toggle-off;
+                    background: pill.today-selected ? Theme.coral-today
+                        : pill.today-resting ? Theme.card
                         : pill.other-selected ? Theme.day-selected
                         : transparent;
+                    drop-shadow-blur: pill.today-resting ? 2px : 0px;
+                    drop-shadow-offset-y: pill.today-resting ? 1px : 0px;
+                    drop-shadow-color: Theme.card-shadow;
                     animate background, border-color {
                         duration: root.header-motion ? Motion.fade : 0ms;
                         easing: ease-out;
@@ -879,11 +896,10 @@ export component CalendarView inherits Rectangle {
                         : !pill.cell.in-month ? Theme.weight-regular
                         : Theme.weight-medium;
                     color: pill.today-selected ? Theme.on-coral
-                        : pill.today-resting ? Theme.coral-ink
+                        : pill.today-resting ? Theme.ink
                         : pill.other-selected ? Theme.on-day-selected
-                        : !pill.cell.in-month ? Theme.ink3
+                        : !pill.cell.in-month ? Theme.ink-adjacent
                         : Theme.ink;
-                    opacity: !pill.cell.in-month && !pill.cell.is-selected && !pill.cell.is-today ? 0.68 : 1;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -892,31 +908,31 @@ export component CalendarView inherits Rectangle {
                     x: 0px;
                     y: pill.dots-y;
                     width: parent.width;
-                    height: 3.5px;
-                    spacing: 2.5px;
+                    height: 4px;
+                    spacing: 3px;
                     alignment: center;
 
                     if pill.cell.dot-count >= 1 : Rectangle {
-                        width: 3.5px;
-                        height: 3.5px;
-                        border-radius: 1.75px;
-                        background: pill.today-selected ? #FFFFFFE6
+                        width: 4px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: pill.today-selected ? #FFFFFFEC
                             : pill.other-selected ? Theme.mark-inverted(pill.cell.dot1)
                             : Theme.mark(pill.cell.dot1);
                     }
                     if pill.cell.dot-count >= 2 : Rectangle {
-                        width: 3.5px;
-                        height: 3.5px;
-                        border-radius: 1.75px;
-                        background: pill.today-selected ? #FFFFFFE6
+                        width: 4px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: pill.today-selected ? #FFFFFFEC
                             : pill.other-selected ? Theme.mark-inverted(pill.cell.dot2)
                             : Theme.mark(pill.cell.dot2);
                     }
                     if pill.cell.dot-count >= 3 : Rectangle {
-                        width: 3.5px;
-                        height: 3.5px;
-                        border-radius: 1.75px;
-                        background: pill.today-selected ? #FFFFFFE6
+                        width: 4px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: pill.today-selected ? #FFFFFFEC
                             : pill.other-selected ? Theme.mark-inverted(pill.cell.dot3)
                             : Theme.mark(pill.cell.dot3);
                     }
@@ -957,7 +973,7 @@ export component CalendarView inherits Rectangle {
     }
 
     // ---------- Agenda ----------
-    property <length> agenda-top: Theme.header-height + 24px + 6 * root.row-height + 8px;
+    property <length> agenda-top: Theme.header-height + 22px + 6 * root.row-height + 6px;
 
     Rectangle {
         x: root.content-x + 4px;
@@ -971,7 +987,7 @@ export component CalendarView inherits Rectangle {
         x: root.content-x;
         y: root.agenda-top + 1px;
         width: root.content-width;
-        height: root.height - self.y - 4px;
+        height: root.height - self.y - 2px;
         fade-on-create: root.header-motion;
         fade-duration: Motion.move;
         EventEditor {
@@ -1012,9 +1028,9 @@ export component CalendarView inherits Rectangle {
 
     if !root.editor-open && !root.panel-open : HorizontalLayout {
         x: root.content-x + 4px;
-        y: root.agenda-top + 1px + 6px;
+        y: root.agenda-top + 1px + 4px;
         width: root.content-width - 4px;
-        height: 24px;
+        height: 22px;
         spacing: 6px;
         Text {
             horizontal-stretch: 1;
@@ -1054,9 +1070,9 @@ export component CalendarView inherits Rectangle {
 
     if !root.editor-open && !root.panel-open : agenda := Flickable {
         x: root.content-x;
-        y: root.agenda-top + 1px + 10px + 16px + 6px;
+        y: root.agenda-top + 1px + 4px + 22px + 4px;
         width: root.content-width;
-        height: root.height - self.y - 12px;
+        height: root.height - self.y - 10px;
         content-height: max(self.height, list.preferred-height);
         interactive: list.preferred-height > self.height;
 
@@ -1073,6 +1089,7 @@ export component CalendarView inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 height: self.preferred-height;
+                padding-bottom: 6px;
                 alignment: start;
 
             if root.strip-text != "" : HorizontalLayout {
@@ -1081,13 +1098,20 @@ export component CalendarView inherits Rectangle {
                 padding-bottom: 6px;
                 Rectangle {
                     border-radius: Theme.radius-control;
-                    background: root.strip-error ? Theme.err-bg : Theme.warn-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-line;
+                    background: Theme.detail-bg;
                     accessible-role: text;
                     accessible-label: root.strip-text;
                     HorizontalLayout {
                         padding: 6px;
-                        padding-left: 8px;
+                        padding-left: 6px;
                         spacing: 8px;
+                        Rectangle {
+                            width: 3px;
+                            border-radius: 1.5px;
+                            background: root.strip-error ? Theme.err : Theme.warn;
+                        }
                         VerticalLayout {
                             padding-top: 1px;
                             alignment: start;
@@ -1101,21 +1125,22 @@ export component CalendarView inherits Rectangle {
                             horizontal-stretch: 1;
                             text: root.strip-text;
                             font-size: Theme.type-caption;
-                            color: root.strip-error ? Theme.err : Theme.warn;
+                            font-weight: Theme.weight-medium;
+                            color: Theme.ink;
                             wrap: word-wrap;
                         }
                         if root.strip-action != "" : VerticalLayout {
                             alignment: start;
                             Rectangle {
-                                height: 16px;
+                                height: 18px;
                                 width: action-text.preferred-width + 4px;
                                 accessible-role: button;
                                 accessible-label: root.strip-action;
                                 action-text := Text {
                                     text: root.strip-action;
                                     font-size: Theme.type-caption;
-                                    font-weight: Theme.weight-medium;
-                                    color: root.strip-error ? Theme.err : Theme.warn;
+                                    font-weight: Theme.weight-semibold;
+                                    color: Theme.accent;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }

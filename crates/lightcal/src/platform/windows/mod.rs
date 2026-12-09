@@ -57,8 +57,8 @@ pub(crate) mod test_window {
                     WS_OVERLAPPEDWINDOW,
                     -10000,
                     -10000,
-                    352,
-                    432,
+                    376,
+                    456,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
@@ -88,10 +88,10 @@ pub use provider::{
 };
 #[cfg(windows)]
 pub use shell::{
-    animation_effects_enabled, apply_window_chrome, find_lightcal_hwnd, forget_shell_taskbar,
-    hide_native_window, main_window_is_open, main_window_is_seen, position_window_by_tray,
-    set_display_on, show_and_restore_window, stop_watching_window_changes, watch_window_changes,
-    SessionEndWatch,
+    animation_effects_enabled, apply_titlebar_dark_mode_by_title, apply_window_chrome,
+    find_lightcal_hwnd, forget_shell_taskbar, hide_native_window, main_window_is_open,
+    main_window_is_seen, position_window_by_tray, set_display_on, show_and_restore_window,
+    stop_watching_window_changes, watch_window_changes, SessionEndWatch,
 };
 pub use shell::{
     bring_to_foreground, mica_requested, primary_tray_area, system_prefers_dark_mode,

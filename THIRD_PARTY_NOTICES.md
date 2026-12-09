@@ -31,7 +31,7 @@ This distribution incorporates the following open-source Rust crates:
 ## Design & Typography References
 
 - **NSIS installer runtime**: the Windows setup and uninstaller use NSIS (zlib/libpng license), Modern UI, and the public-domain LZMA compressor. The full compiler-distribution notice is installed as `NSIS-LICENSE.txt`; see https://nsis.sourceforge.io/License. NSIS is a packaging tool, not a Cargo dependency.
-- The current design uses the Windows system font Segoe UI Variable, which is not redistributed. The tray date icon reads Segoe UI Variable (or Segoe UI Bold) from `%WINDIR%\Fonts` at runtime. Earlier design mockups used **Onest** (SIL OFL 1.1); see `design/fonts/`.
+- **IBM Plex Sans** (v1.1.0, Regular / Medium / SemiBold / Bold): bundled under the SIL Open Font License 1.1 (`crates/lightcal/assets/fonts/ibm-plex-sans/LICENSE.txt`, distributed alongside Lightcal as `IBM-Plex-Sans-LICENSE.txt`; https://github.com/IBM/plex) for all Latin and Cyrillic UI locales. East Asian locales (`ja`, `ko`, `zh-Hans`) fall back to OS system CJK faces (`Microsoft YaHei UI` on Windows when installed; `Hiragino Sans`, `Apple SD Gothic Neo`, `PingFang SC` on macOS). The Windows tray date icon continues to read Segoe UI Variable (or Segoe UI Bold) from `%WINDIR%\Fonts` at runtime. Earlier design mockups used **Onest** (SIL OFL 1.1); see `design/fonts/`.
 - **Radix Colors**: the Gray + Teal palette is adapted from Radix Colors (MIT; Copyright 2021-2022 Modulz and 2022-Present WorkOS). Source: https://github.com/radix-ui/colors. License: `design/palettes/RADIX-LICENSE.txt`. This does not add a web or JavaScript runtime dependency.
 
 

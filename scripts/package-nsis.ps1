@@ -41,6 +41,9 @@ try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     Copy-Item -LiteralPath $BinaryPath -Destination (Join-Path $stage 'lightcal.exe')
     foreach ($name in @('LICENSE','THIRD_PARTY_NOTICES.md','README.md')) { Copy-Item -LiteralPath (Join-Path $projectRoot $name) -Destination $stage }
+    $fontLicense = Join-Path $projectRoot 'crates\lightcal\assets\fonts\ibm-plex-sans\LICENSE.txt'
+    if (-not (Test-Path -LiteralPath $fontLicense)) { throw 'IBM Plex Sans OFL license file was not found' }
+    Copy-Item -LiteralPath $fontLicense -Destination (Join-Path $stage 'IBM-Plex-Sans-LICENSE.txt')
     # The license page shows Lightcal's own notice and the GPL terms. The
     # "How to Apply These Terms" appendix after the terms is a template with
     # placeholders for other projects, so it is left off the page; the

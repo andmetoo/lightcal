@@ -142,8 +142,7 @@ export component TextButton inherits Rectangle {
     }
 }
 
-// Fluent control surface: 1 px border with a darker bottom edge (.dd, .btn).
-// Slint borders have one color, so the frame is three stacked rectangles.
+// Tactile control plate: 1 px rim with deeper bottom lip and subtle directional shadow.
 export component ControlFrame inherits Rectangle {
     in property <bool> hovered: false;
     in property <bool> pressed: false;
@@ -152,6 +151,9 @@ export component ControlFrame inherits Rectangle {
 
     border-radius: Theme.radius-control;
     background: root.focused ? Theme.accent : Theme.control-bottom-line;
+    drop-shadow-blur: root.pressed ? 0px : 2px;
+    drop-shadow-offset-y: root.pressed ? 0px : 1px;
+    drop-shadow-color: Theme.dark ? #00000048 : #1B191416;
 
     Rectangle {
         x: 0px;
@@ -174,18 +176,18 @@ export component ControlFrame inherits Rectangle {
     @children
 }
 
-// Sleek pill switch 38×20: smooth track tint + crisp white knob with subtle drop shadow.
+// Tactile pill switch 40×22: crisp track border + 16 px white knob with subtle drop shadow.
 export component Switch inherits Rectangle {
     in property <bool> checked: false;
     in property <bool> enabled: true;
     in property <string> label;
     callback toggled();
 
-    width: 38px;
-    height: 20px;
-    border-radius: 10px;
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
     border-width: 1px;
-    border-color: root.checked ? Theme.primary-hover : Theme.control-line;
+    border-color: root.checked ? Theme.primary-hover : Theme.toggle-off-border;
     background: root.checked
         ? (touch.has-hover ? Theme.primary-hover : Theme.primary)
         : (touch.has-hover ? Theme.press : Theme.toggle-track-off);
@@ -201,15 +203,15 @@ export component Switch inherits Rectangle {
     }
 
     Rectangle {
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
         x: root.checked ? 21px : 3px;
         y: (parent.height - self.height) / 2;
         background: #FFFFFF;
         drop-shadow-blur: 2px;
         drop-shadow-offset-y: 1px;
-        drop-shadow-color: #00000033;
+        drop-shadow-color: #00000038;
         animate x { duration: Motion.move; easing: ease-out; }
     }
 
@@ -473,12 +475,12 @@ export component CaptionButton inherits Rectangle {
     }
 }
 
-// Key cap, 20 px high, radius 4, inset bottom edge (.kbd).
+// Key cap, 22 px high, radius 4, tactile border + bottom lip.
 export component Keycap inherits Rectangle {
     in property <string> text;
 
-    height: 20px;
-    width: max(20px, label.preferred-width + 12px);
+    height: 22px;
+    width: max(22px, label.preferred-width + 12px);
     border-radius: Theme.radius-key;
     background: Theme.control-bottom-line;
 
@@ -488,11 +490,13 @@ export component Keycap inherits Rectangle {
         width: parent.width;
         height: parent.height - 1px;
         border-radius: Theme.radius-key;
+        border-width: 1px;
+        border-color: Theme.control-line;
         background: Theme.key;
     }
     label := Text {
         width: parent.width;
-        height: parent.height;
+        height: parent.height - 1px;
         text: root.text;
         font-size: Theme.type-small;
         font-weight: Theme.weight-semibold;
@@ -588,7 +592,7 @@ export component Menu inherits Rectangle {
     border-radius: Theme.radius-card;
     background: Theme.card;
     border-width: 1px;
-    border-color: Theme.control-line;
+    border-color: Theme.card-bottom-line;
     drop-shadow-blur: 12px;
     drop-shadow-offset-y: 4px;
     drop-shadow-color: Theme.dark ? #00000088 : #2020201A;
@@ -655,7 +659,7 @@ export component MenuGrid inherits Rectangle {
     in property <int> columns: 2;
     out property <int> rows: Math.ceil(root.count / root.columns);
     out property <length> column-width: (root.width - (root.columns - 1) * root.column-gap) / root.columns;
-    property <length> column-gap: 4px;
+    property <length> column-gap: 6px;
     property <length> row-gap: 2px;
     height: Math.max(0px, root.rows * (Theme.control-height + root.row-gap) - root.row-gap);
 
@@ -723,6 +727,9 @@ export component GridSelect {
         if (root.show-menu) {
             root.open-menu();
         }
+    }
+    changed current-index => {
+        root.cursor = Math.max(0, root.current-index);
     }
     changed show-menu => {
         if (root.show-menu) {
