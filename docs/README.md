@@ -1,9 +1,10 @@
 # Documentation
 
-Documentation baseline: October 29, 2026; updated for the public repository on November 1, 2026. The application is implemented; the current version is 1.3.4 (1.0.4 was skipped, so 1.0.3 is followed directly by 1.0.5).
+Documentation baseline: October 29, 2026; updated for the public repository on November 1, 2026. The application is implemented; the current version is 1.4.0 (1.0.4 was skipped, so 1.0.3 is followed directly by 1.0.5).
 
 | Document | Purpose |
 | --- | --- |
+| [Seasonal winter garland](decisions/0020-winter-garland.md) | Mutually exclusive Decoration selector (Off / Koi / Snow), Dec 1 – Mar 1 seasonal visibility, top-edge and inter-row retro twinkle in Morse, snowfall, snowdrifts, and zero idle CPU gating |
 | [macOS support](decisions/0019-macos-support.md) | Owner-approved macOS port, EventKit and direct Outlook/Google calendars, menu bar text, and integration gate |
 | [macOS builds and releases](macos.md) | Universal bundle, tag workflow, signing, notarization, and remaining acceptance checks |
 | [Several accounts per provider](decisions/0018-multiple-accounts.md) | Up to five Google and five Microsoft accounts, account-scoped calendar IDs and credential migration |
@@ -26,6 +27,7 @@ Documentation baseline: October 29, 2026; updated for the public repository on N
 | [Compact view and account settings decision](decisions/0004-compact-view-and-account-settings.md) | Compact-only calendar and verified account controls |
 | [Product](product.md) | Scope, approved choices, and window behavior |
 | [Required features](features.md) | Owner-required settings, Windows calendars, event dots, updates, and About |
+| [Changelog](../CHANGELOG.md) | Release notes and changes per version since 1.4.0 |
 | [Direct providers and updates decision](decisions/0002-direct-calendars-and-updates.md) | Owner-approved Microsoft Graph, private ICS, and signed automatic installation |
 | [Provider and update setup](provider-setup.md) | Microsoft registration, root local configuration, ICS, and SimplySign certificate setup |
 | [UI framework decision](decisions/0001-ui-framework.md) | Accepted Slint choice, alternatives, evidence, and validation gate |

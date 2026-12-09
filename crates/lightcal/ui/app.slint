@@ -8,12 +8,13 @@ import { Theme, Motion } from "theme.slint";
 import { CalendarView } from "calendar.slint";
 import { SettingsView } from "settings.slint";
 import { Button, Icon } from "controls.slint";
-import { CalendarDateSize, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, SettingsStrings, MenuEntry, LocalEditorText, LocalCardData } from "types.slint";
+import { CalendarDateSize, CalendarDecoration, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, SettingsStrings, MenuEntry, LocalEditorText, LocalCardData } from "types.slint";
 
 export { Theme, Motion }
 export { KoiSchool, KoiSwim } from "koi.slint";
+export { WinterSnowFlakes, SnowFlakeSpec } from "garland.slint";
 export { ThanksPrompt } from "thanks.slint";
-export { CalendarDateSize, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, SettingsStrings }
+export { CalendarDateSize, CalendarDecoration, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, SettingsStrings }
 
 export component AppWindow inherits Window {
     in property <bool> macos: false;
@@ -166,7 +167,10 @@ export component AppWindow inherits Window {
     in property <string> desc-highlight-current-month-text: "Show the current-month indicator";
     in property <string> label-show-event-dots-text: "Show event dots on dates";
     in property <string> desc-show-event-dots-text: "Render up to 3 semantic color dots beneath days with scheduled events";
-    in property <string> label-show-koi-text: "Koi pond";
+    in property <string> label-decoration-text: "Decoration";
+    in property <string> decoration-none-label: "Off";
+    in property <string> decoration-koi-label: "Koi";
+    in property <string> decoration-garland-label: "Snow";
     in property <string> label-tray-mode-text: "Tray / Status Bar icon mode";
     in property <string> desc-tray-mode-text: "Date, weekday and date, or time. This changes Lightcal's icon only.";
     in property <string> label-tray-palette-text: "Tray / Status Bar icon palette";
@@ -262,9 +266,16 @@ export component AppWindow inherits Window {
     // Redesigned Settings View State & Dropdowns
     in property <bool> highlight-current-month: true;
     in property <bool> show-event-dots: true;
-    // Koi swimming behind the calendar grid; off by default (ADR 0013).
+    // Mutually exclusive calendar decorations; off by default (ADR 0013 & ADR 0020).
+    in property <CalendarDecoration> decoration: CalendarDecoration.none;
+    in property <bool> garland-available: false;
     in property <bool> show-koi: false;
-    // Pond time in seconds (ADR 0013); Rust advances it only while the pond is on screen.
+    in property <bool> show-garland: false;
+    in property <bool> garland-twinkle: true;
+    in property <float> garland-morse-a: 1.0;
+    in property <float> garland-morse-b: 1.0;
+    in property <float> garland-morse-c: 1.0;
+    // Decoration time in seconds (ADR 0013 & ADR 0020); Rust advances it only while on screen.
     in property <float> koi-clock;
     // Standard 14.5 px, Large 16.5 px, Larger 18.5 px (week rows 34 px, popup 468 px tall).
     in property <CalendarDateSize> date-size: CalendarDateSize.standard;
@@ -372,7 +383,7 @@ export component AppWindow inherits Window {
     callback select-first-weekday-option(int);
     callback toggle-highlight-current-month();
     callback toggle-show-event-dots();
-    callback toggle-show-koi();
+    callback select-decoration(CalendarDecoration);
     callback select-date-size(CalendarDateSize);
     callback toggle-auto-check-updates();
     callback reset-shortcut();
@@ -516,6 +527,11 @@ export component AppWindow inherits Window {
         cells: root.cells;
         show-event-dots: root.show-event-dots;
         show-koi: root.show-koi;
+        show-garland: root.show-garland;
+        garland-twinkle: root.garland-twinkle;
+        garland-morse-a: root.garland-morse-a;
+        garland-morse-b: root.garland-morse-b;
+        garland-morse-c: root.garland-morse-c;
         koi-clock: root.koi-clock;
         date-size: root.date-size;
         keyboard-nav: root.calendar-keyboard-nav;
@@ -626,8 +642,12 @@ export component AppWindow inherits Window {
         show-week-numbers: root.show-week-numbers;
         label-show-event-dots-text: root.label-show-event-dots-text;
         show-event-dots: root.show-event-dots;
-        label-show-koi-text: root.label-show-koi-text;
-        show-koi: root.show-koi;
+        label-decoration-text: root.label-decoration-text;
+        decoration-none-label: root.decoration-none-label;
+        decoration-koi-label: root.decoration-koi-label;
+        decoration-garland-label: root.decoration-garland-label;
+        decoration: root.decoration;
+        garland-available: root.garland-available;
         label-date-size-text: root.label-date-size-text;
         date-size-standard-label: root.date-size-standard-label;
         date-size-large-label: root.date-size-large-label;
@@ -693,7 +713,7 @@ export component AppWindow inherits Window {
         toggle-gray-weekday(arg0) => { root.toggle-gray-weekday(arg0); }
         toggle-show-week-numbers() => { root.toggle-show-week-numbers(); }
         toggle-show-event-dots() => { root.toggle-show-event-dots(); }
-        toggle-show-koi() => { root.toggle-show-koi(); }
+        select-decoration(arg0) => { root.select-decoration(arg0); }
         select-date-size(arg0) => { root.select-date-size(arg0); }
         select-first-weekday-option(arg0) => { root.select-first-weekday-option(arg0); }
         add-calendar-account() => { root.add-calendar-account(); }

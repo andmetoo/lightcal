@@ -52,6 +52,52 @@ pub enum DateSize {
     Larger,
 }
 
+/// Calendar background/header decoration (mutually exclusive; ADR 0013 & ADR 0020).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarDecoration {
+    #[default]
+    None,
+    Koi,
+    Garland,
+}
+
+impl CalendarDecoration {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Koi => "koi",
+            Self::Garland => "garland",
+        }
+    }
+
+    /// True when `value` is a name this build understands (case-insensitive).
+    fn recognises(value: &str) -> bool {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "none" | "koi" | "garland" | "snow"
+        )
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "koi" => Self::Koi,
+            "garland" | "snow" => Self::Garland,
+            _ => Self::None,
+        }
+    }
+}
+
+fn lenient_decoration<'de, D>(deserializer: D) -> Result<CalendarDecoration, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(value) => CalendarDecoration::from_str_lossy(&value),
+        _ => CalendarDecoration::default(),
+    })
+}
+
 fn lenient_date_size<'de, D>(deserializer: D) -> Result<DateSize, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -354,9 +400,12 @@ pub struct Preferences {
     pub highlight_current_month: bool,
     #[serde(default = "default_true")]
     pub show_event_dots: bool,
-    // Koi swimming behind the calendar grid (ADR 0013).
+    // Koi swimming behind the calendar grid (ADR 0013); kept synced for legacy compatibility.
     #[serde(default)]
     pub show_koi: bool,
+    // Mutually exclusive calendar decoration (ADR 0020).
+    #[serde(default, deserialize_with = "lenient_decoration")]
+    pub decoration: CalendarDecoration,
     #[serde(deserialize_with = "lenient_date_size")]
     pub date_size: DateSize,
     #[serde(default = "default_true")]
@@ -401,6 +450,7 @@ impl Default for Preferences {
             highlight_current_month: true,
             show_event_dots: true,
             show_koi: false,
+            decoration: CalendarDecoration::None,
             date_size: DateSize::Standard,
             auto_check_updates: true,
             microsoft_client_id: default_microsoft_client_id(),
@@ -428,6 +478,23 @@ impl Preferences {
 
     pub fn set_gray_weekdays(&mut self, set: WeekdaySet) {
         self.gray_weekdays_bits = set.bits();
+    }
+
+    pub fn set_decoration(&mut self, decoration: CalendarDecoration) {
+        self.decoration = decoration;
+        self.show_koi = decoration == CalendarDecoration::Koi;
+    }
+
+    /// Returns the active decoration on `today`, hiding `Garland` outside Dec 1 – Mar 1
+    /// without mutating the user's saved `decoration` preference.
+    pub fn effective_decoration(&self, today: calendar_core::LocalDate) -> CalendarDecoration {
+        if self.decoration == CalendarDecoration::Garland
+            && !calendar_core::is_winter_garland_season(today)
+        {
+            CalendarDecoration::None
+        } else {
+            self.decoration
+        }
     }
 }
 
@@ -459,6 +526,7 @@ fn is_benign_normalization(
     match key {
         "theme" => raw.as_str().is_some_and(ThemePreference::recognises),
         "tray_icon_mode" => raw.as_str().is_some_and(TrayIconMode::recognises),
+        "decoration" => raw.as_str().is_some_and(CalendarDecoration::recognises),
         "date_size" => raw.as_str().is_some_and(DateSize::recognises),
         "selected_calendar_ids" => match (raw.as_array(), canonical.as_array()) {
             (Some(raw), Some(canonical)) => {
@@ -800,9 +868,17 @@ impl PreferencesStore {
 
         match serde_json::from_str::<Preferences>(&raw) {
             Ok(mut prefs) => {
+                let missing_decoration = value
+                    .as_ref()
+                    .and_then(|val| val.as_object())
+                    .is_some_and(|obj| !obj.contains_key("decoration"));
+                if missing_decoration && prefs.show_koi {
+                    prefs.decoration = CalendarDecoration::Koi;
+                }
                 let fell_back = value
                     .as_ref()
                     .is_some_and(|val| deviations(val, &prefs).fallback_values);
+                prefs.show_koi = prefs.decoration == CalendarDecoration::Koi;
                 // Normalize language code to supported set (fallback to "en").
                 prefs.language = LocaleCode::from_code_or_default(&prefs.language)
                     .as_str()
@@ -822,6 +898,14 @@ impl PreferencesStore {
         let backup = self.last_good_path();
         if let Ok(raw) = fs::read_to_string(backup) {
             if let Ok(mut prefs) = serde_json::from_str::<Preferences>(&raw) {
+                let missing_decoration = serde_json::from_str::<serde_json::Value>(&raw)
+                    .ok()
+                    .and_then(|v| v.as_object().map(|obj| !obj.contains_key("decoration")))
+                    .unwrap_or(false);
+                if missing_decoration && prefs.show_koi {
+                    prefs.decoration = CalendarDecoration::Koi;
+                }
+                prefs.show_koi = prefs.decoration == CalendarDecoration::Koi;
                 prefs.language = LocaleCode::from_code_or_default(&prefs.language)
                     .as_str()
                     .to_string();
@@ -1085,6 +1169,7 @@ LIGHTCAL_GOOGLE_CLIENT_SECRET=\"desktop-secret\"
         );
         assert!(loaded.preferences.show_event_dots);
         assert!(!loaded.preferences.show_koi);
+        assert_eq!(loaded.preferences.decoration, CalendarDecoration::None);
         assert_eq!(loaded.preferences.date_size, DateSize::Standard);
         assert!(loaded.preferences.auto_check_updates);
 
@@ -1092,7 +1177,7 @@ LIGHTCAL_GOOGLE_CLIENT_SECRET=\"desktop-secret\"
         let mut modified = loaded.preferences;
         modified.highlight_current_month = false;
         modified.show_event_dots = false;
-        modified.show_koi = true;
+        modified.set_decoration(CalendarDecoration::Koi);
         modified.date_size = DateSize::Larger;
         modified.auto_check_updates = false;
 
@@ -1446,5 +1531,77 @@ LIGHTCAL_GOOGLE_CLIENT_SECRET=\"desktop-secret\"
             preserved_order(Path::new("preferences.preserved-99-9.json"))
                 < preserved_order(Path::new("preferences.preserved-100.json"))
         );
+    }
+
+    #[test]
+    fn decoration_migrates_legacy_show_koi_and_respects_winter_season() {
+        let dir = unique_temp_dir("decoration");
+        fs::create_dir_all(&dir).unwrap();
+        let store = PreferencesStore::new(&dir);
+
+        // Legacy file with show_koi=true and no decoration field migrates cleanly without warning.
+        fs::write(
+            store.file_path(),
+            r#"{"schema_version": 1, "show_koi": true}"#,
+        )
+        .unwrap();
+        let migrated = store.load();
+        assert!(migrated.warning.is_none());
+        assert_eq!(migrated.preferences.decoration, CalendarDecoration::Koi);
+
+        // Both `"garland"` and `"snow"` (case-insensitive) map to Garland cleanly without warning,
+        // and conflicting `show_koi: true` is normalized to match `decoration`.
+        fs::write(
+            store.file_path(),
+            r#"{"schema_version": 1, "decoration": "snow", "show_koi": true}"#,
+        )
+        .unwrap();
+        let alias = store.load();
+        assert!(alias.warning.is_none());
+        assert_eq!(alias.preferences.decoration, CalendarDecoration::Garland);
+        assert!(!alias.preferences.show_koi);
+
+        // Unknown decoration falls back to None with warning.
+        fs::write(
+            store.file_path(),
+            r#"{"schema_version": 1, "decoration": "sparkles"}"#,
+        )
+        .unwrap();
+        let unknown = store.load();
+        assert!(unknown.warning.is_some());
+        assert_eq!(unknown.preferences.decoration, CalendarDecoration::None);
+
+        // Saving Garland preserves it across off-season while effective_decoration hides it.
+        let mut winter = Preferences::default();
+        winter.set_decoration(CalendarDecoration::Garland);
+        assert!(!winter.show_koi);
+        store.save(&winter).unwrap();
+        let reloaded = store.load();
+        assert!(reloaded.warning.is_none());
+        assert_eq!(reloaded.preferences.decoration, CalendarDecoration::Garland);
+
+        let dec1 = calendar_core::LocalDate::new(2026, 12, 1).unwrap();
+        let mar1 = calendar_core::LocalDate::new(2027, 3, 1).unwrap();
+        let mar2 = calendar_core::LocalDate::new(2027, 3, 2).unwrap();
+        let jul15 = calendar_core::LocalDate::new(2027, 7, 15).unwrap();
+        assert_eq!(
+            reloaded.preferences.effective_decoration(dec1),
+            CalendarDecoration::Garland
+        );
+        assert_eq!(
+            reloaded.preferences.effective_decoration(mar1),
+            CalendarDecoration::Garland
+        );
+        assert_eq!(
+            reloaded.preferences.effective_decoration(mar2),
+            CalendarDecoration::None
+        );
+        assert_eq!(
+            reloaded.preferences.effective_decoration(jul15),
+            CalendarDecoration::None
+        );
+        assert_eq!(reloaded.preferences.decoration, CalendarDecoration::Garland);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

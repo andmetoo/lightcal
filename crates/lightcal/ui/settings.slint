@@ -6,6 +6,7 @@
 // 36 px footer. About replaces the selector bar and uses its own footer.
 
 import { ScrollView } from "std-widgets.slint";
+import { CalendarDateSize, CalendarDecoration } from "types.slint";
 import { Theme, Motion } from "theme.slint";
 import { BrandMark, CaptionButton, ControlFrame, FadeIn, Icon, Keycap, LinkButton, Menu, MenuOption, GridSelect, Switch, TextField } from "controls.slint";
 
@@ -1377,8 +1378,12 @@ export component SettingsView inherits Rectangle {
     in property <bool> show-week-numbers;
     in property <string> label-show-event-dots-text;
     in property <bool> show-event-dots;
-    in property <string> label-show-koi-text;
-    in property <bool> show-koi;
+    in property <CalendarDecoration> decoration: CalendarDecoration.none;
+    in property <bool> garland-available: false;
+    in property <string> label-decoration-text: "Decoration";
+    in property <string> decoration-none-label: "Off";
+    in property <string> decoration-koi-label: "Koi";
+    in property <string> decoration-garland-label: "Snow";
     in property <string> label-date-size-text;
     in property <string> date-size-standard-label;
     in property <string> date-size-large-label;
@@ -1447,7 +1452,7 @@ export component SettingsView inherits Rectangle {
     callback toggle-gray-weekday(int);
     callback toggle-show-week-numbers();
     callback toggle-show-event-dots();
-    callback toggle-show-koi();
+    callback select-decoration(CalendarDecoration);
     callback select-date-size(CalendarDateSize);
     callback select-first-weekday-option(int);
     callback add-calendar-account();
@@ -1762,13 +1767,52 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                     Row {
-                        title: root.label-show-koi-text;
+                        title: root.label-decoration-text;
                         divider: false;
                         Centered {
-                            Switch {
-                                label: root.label-show-koi-text;
-                                checked: root.show-koi;
-                                toggled => { root.toggle-show-koi(); }
+                            // Separate Track instances keep slider-x/slider-width statically bound
+                            // when the seasonal Snow option appears (Dec 1 – Mar 1).
+                            if root.garland-available : Track {
+                                has-slider: true;
+                                slider-x: root.decoration == CalendarDecoration.none ? dw0.x
+                                    : (root.decoration == CalendarDecoration.koi ? dw1.x : dw2.x);
+                                slider-width: root.decoration == CalendarDecoration.none ? dw0.width
+                                    : (root.decoration == CalendarDecoration.koi ? dw1.width : dw2.width);
+                                dw0 := Segment {
+                                    sliding: true;
+                                    label: root.decoration-none-label;
+                                    on: root.decoration == CalendarDecoration.none;
+                                    clicked => { root.select-decoration(CalendarDecoration.none); }
+                                }
+                                dw1 := Segment {
+                                    sliding: true;
+                                    label: root.decoration-koi-label;
+                                    on: root.decoration == CalendarDecoration.koi;
+                                    clicked => { root.select-decoration(CalendarDecoration.koi); }
+                                }
+                                dw2 := Segment {
+                                    sliding: true;
+                                    label: root.decoration-garland-label;
+                                    on: root.decoration == CalendarDecoration.garland;
+                                    clicked => { root.select-decoration(CalendarDecoration.garland); }
+                                }
+                            }
+                            if !root.garland-available : Track {
+                                has-slider: true;
+                                slider-x: root.decoration == CalendarDecoration.koi ? do1.x : do0.x;
+                                slider-width: root.decoration == CalendarDecoration.koi ? do1.width : do0.width;
+                                do0 := Segment {
+                                    sliding: true;
+                                    label: root.decoration-none-label;
+                                    on: root.decoration != CalendarDecoration.koi;
+                                    clicked => { root.select-decoration(CalendarDecoration.none); }
+                                }
+                                do1 := Segment {
+                                    sliding: true;
+                                    label: root.decoration-koi-label;
+                                    on: root.decoration == CalendarDecoration.koi;
+                                    clicked => { root.select-decoration(CalendarDecoration.koi); }
+                                }
                             }
                         }
                     }

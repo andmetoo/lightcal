@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use calendar_core::{CalendarState, LocalDate, Weekday};
+use calendar_core::{is_winter_garland_season, CalendarState, LocalDate, Weekday};
 use chrono::{Datelike, Timelike};
 use lightcal::i18n::{
     catalog, format_active_calendars_heading, format_calendar_count, format_date_line,
@@ -22,7 +22,8 @@ use lightcal::platform::windows::{
 use lightcal::platform::windows::{icon::native_small_icon_size, render_squircle_icon_generic};
 use lightcal::platform::ProviderSnapshot;
 use lightcal::preferences::{
-    DateSize, LocaleCode, Preferences, PreferencesStore, ThemePreference, TrayIconMode,
+    CalendarDecoration as PrefCalendarDecoration, DateSize, LocaleCode, Preferences,
+    PreferencesStore, ThemePreference, TrayIconMode,
 };
 mod calendar_view;
 mod event_colors;
@@ -503,14 +504,38 @@ impl From<CalendarDateSize> for DateSize {
     }
 }
 
-/// Settings › Calendar › Koi pond: store the switch and refresh the UI. Shared with the
+impl From<PrefCalendarDecoration> for CalendarDecoration {
+    fn from(decoration: PrefCalendarDecoration) -> Self {
+        match decoration {
+            PrefCalendarDecoration::None => Self::None,
+            PrefCalendarDecoration::Koi => Self::Koi,
+            PrefCalendarDecoration::Garland => Self::Garland,
+        }
+    }
+}
+
+impl From<CalendarDecoration> for PrefCalendarDecoration {
+    fn from(decoration: CalendarDecoration) -> Self {
+        match decoration {
+            CalendarDecoration::None => Self::None,
+            CalendarDecoration::Koi => Self::Koi,
+            CalendarDecoration::Garland => Self::Garland,
+        }
+    }
+}
+
+/// Settings › Calendar › Decoration: store the choice and refresh the UI. Shared with the
 /// headless test so it exercises the production handler.
-fn wire_koi_pond(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
+fn wire_decoration(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
     let ctrl = Rc::clone(ctrl);
     let ui_weak = ui.as_weak();
-    ui.on_toggle_show_koi(move || {
+    ui.on_select_decoration(move |choice| {
+        let choice: PrefCalendarDecoration = choice.into();
         let mut c = ctrl.borrow_mut();
-        c.prefs.show_koi = !c.prefs.show_koi;
+        if choice == c.prefs.effective_decoration(c.cal_state.today) {
+            return;
+        }
+        c.prefs.set_decoration(choice);
         c.persist();
         if let Some(w) = ui_weak.upgrade() {
             c.sync_to_ui(&w);
@@ -549,8 +574,8 @@ enum KoiPace {
     Swim,
 }
 
-fn koi_pace(show_koi: bool, settings_open: bool, view: lightcal::platform::WindowView) -> KoiPace {
-    if !show_koi || settings_open || !view.on_screen {
+fn koi_pace(active: bool, settings_open: bool, view: lightcal::platform::WindowView) -> KoiPace {
+    if !active || settings_open || !view.on_screen {
         KoiPace::Off
     } else if view.seen && view.animation_effects {
         KoiPace::Swim
@@ -559,10 +584,26 @@ fn koi_pace(show_koi: bool, settings_open: bool, view: lightcal::platform::Windo
     }
 }
 
+/// Pond/garland time now, updating `koi-clock` and, when Snow is active, the Morse channels.
+fn set_decoration_clock(ui: &AppWindow, secs: f64, animate: bool) {
+    ui.set_koi_clock((secs % KOI_CLOCK_WRAP_SECS) as f32);
+    if !ui.get_show_garland() {
+        return;
+    }
+    let [a, b, c] = if animate {
+        lightcal::morse::winter_morse_channels(secs)
+    } else {
+        [1.0, 1.0, 1.0]
+    };
+    ui.set_garland_morse_a(a);
+    ui.set_garland_morse_b(b);
+    ui.set_garland_morse_c(c);
+}
+
 /// Pond time now, from one epoch, so the koi carry on where real time puts them.
 fn set_koi_clock_now(ui: &AppWindow) {
     let secs = KOI_EPOCH.with(|epoch| epoch.elapsed().as_secs_f64());
-    ui.set_koi_clock((secs % KOI_CLOCK_WRAP_SECS) as f32);
+    set_decoration_clock(ui, secs, ui.get_garland_twinkle());
 }
 
 /// Re-checks the koi against the native window as it is now.
@@ -573,7 +614,14 @@ fn wake_koi(ui: &AppWindow) {
 /// Sets the koi from this window view: Swim runs the frame timer, Watch stops it and
 /// listens for other windows changing, Off stops both.
 fn wake_koi_with(ui: &AppWindow, view: lightcal::platform::WindowView) {
-    let pace = koi_pace(ui.get_show_koi(), ui.get_settings_open(), view);
+    let active = ui.get_show_koi() || ui.get_show_garland();
+    ui.set_garland_twinkle(view.animation_effects);
+    if !view.animation_effects {
+        ui.set_garland_morse_a(1.0);
+        ui.set_garland_morse_b(1.0);
+        ui.set_garland_morse_c(1.0);
+    }
+    let pace = koi_pace(active, ui.get_settings_open(), view);
     watch_koi_window_changes(ui, pace == KoiPace::Watch);
     if pace != KoiPace::Swim {
         KOI_TIMER.with(|timer| timer.stop());
@@ -602,7 +650,8 @@ fn koi_frame(ui: &AppWindow) {
         frames.set(next);
         next
     });
-    if frame.is_multiple_of(KOI_CHECK_EVERY) || !ui.get_show_koi() || ui.get_settings_open() {
+    let active = ui.get_show_koi() || ui.get_show_garland();
+    if frame.is_multiple_of(KOI_CHECK_EVERY) || !active || ui.get_settings_open() {
         wake_koi(ui);
     } else {
         set_koi_clock_now(ui);
@@ -1301,7 +1350,10 @@ impl AppController {
         ui.set_desc_highlight_current_month_text(strings.desc_highlight_current_month.into());
         ui.set_label_show_event_dots_text(strings.label_show_event_dots.into());
         ui.set_desc_show_event_dots_text(strings.desc_show_event_dots.into());
-        ui.set_label_show_koi_text(strings.label_show_koi.into());
+        ui.set_label_decoration_text(strings.label_decoration.into());
+        ui.set_decoration_none_label(strings.decoration_none.into());
+        ui.set_decoration_koi_label(strings.decoration_koi.into());
+        ui.set_decoration_garland_label(strings.decoration_garland.into());
         ui.set_label_date_size_text(strings.label_date_size.into());
         ui.set_date_size_standard_label(strings.date_size_standard.into());
         ui.set_date_size_large_label(strings.date_size_large.into());
@@ -1739,7 +1791,13 @@ impl AppController {
         ui.set_tray_icon_monochrome(self.prefs.tray_icon_monochrome);
         ui.set_highlight_current_month(self.prefs.highlight_current_month);
         ui.set_show_event_dots(self.prefs.show_event_dots);
-        ui.set_show_koi(self.prefs.show_koi);
+        let today = self.cal_state.today;
+        let garland_available = is_winter_garland_season(today);
+        let active_decoration = self.prefs.effective_decoration(today);
+        ui.set_garland_available(garland_available);
+        ui.set_decoration(active_decoration.into());
+        ui.set_show_koi(active_decoration == PrefCalendarDecoration::Koi);
+        ui.set_show_garland(active_decoration == PrefCalendarDecoration::Garland);
         wake_koi(ui);
         ui.set_date_size(self.prefs.date_size.into());
         ui.set_auto_check_updates(self.prefs.auto_check_updates);
@@ -5257,7 +5315,7 @@ fn main() {
             }
         });
     }
-    wire_koi_pond(&ui, &ctrl);
+    wire_decoration(&ui, &ctrl);
     hover_follow::wire_hover_follow(&ui);
     wire_date_size(&ui, &ctrl, sync_window_geometry);
     {

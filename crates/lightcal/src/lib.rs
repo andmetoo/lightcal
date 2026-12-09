@@ -6,6 +6,7 @@ pub mod i18n;
 pub mod installer;
 pub mod layout_shortcuts;
 pub mod local_events;
+pub mod morse;
 pub mod net;
 pub mod platform;
 pub mod preferences;

@@ -1687,24 +1687,288 @@ fn koi_pond_switch_is_off_by_default_and_saves_the_choice() {
     ctrl.settings_open = true;
     ctrl.settings_tab = 0;
     let ctrl = Rc::new(RefCell::new(ctrl));
-    wire_koi_pond(&ui, &ctrl);
+    wire_decoration(&ui, &ctrl);
     ui.show().unwrap();
     ctrl.borrow().sync_to_ui(&ui);
     window.set_size(slint::PhysicalSize::new(476, 456));
     window.draw_if_needed(|_| {});
-    // Koi pond is the last Calendar row and fits on screen at 456 px without scrolling.
+    // Decoration is off by default and fits on screen at 456 px without scrolling.
     assert!(!ui.get_show_koi());
+    assert!(!ui.get_show_garland());
+    assert_eq!(ui.get_decoration(), CalendarDecoration::None);
 
-    let switch = switch_center(&ui, "Koi pond");
-    click(&ui, switch.x, switch.y);
-    assert!(ctrl.borrow().prefs.show_koi);
+    let button_center = |label: &str| {
+        let elem = ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .unwrap_or_else(|| panic!("no decoration button labelled {label:?}"));
+        element_center(&elem)
+    };
+
+    let koi = button_center("Koi");
+    click(&ui, koi.x, koi.y);
+    assert_eq!(ctrl.borrow().prefs.decoration, PrefCalendarDecoration::Koi);
     assert!(ui.get_show_koi());
+    assert!(!ui.get_show_garland());
     let saved = PreferencesStore::new(dir.clone()).load();
-    assert!(saved.preferences.show_koi);
+    assert_eq!(saved.preferences.decoration, PrefCalendarDecoration::Koi);
 
-    click(&ui, switch.x, switch.y);
-    assert!(!ctrl.borrow().prefs.show_koi);
+    let off = button_center("Off");
+    click(&ui, off.x, off.y);
+    assert_eq!(ctrl.borrow().prefs.decoration, PrefCalendarDecoration::None);
     assert!(!ui.get_show_koi());
+    assert!(!ui.get_show_garland());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn winter_garland_is_seasonal_mutually_exclusive_and_preserved_across_off_season() {
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    slint::platform::set_platform(Box::new(HeadlessPlatform {
+        window: window.clone(),
+    }))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-winter-garland-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut ctrl = controller(&dir);
+    ctrl.settings_open = true;
+    ctrl.settings_tab = 0;
+    ctrl.cal_state
+        .update_today(LocalDate::new(2026, 11, 1).unwrap());
+    let ctrl = Rc::new(RefCell::new(ctrl));
+    wire_decoration(&ui, &ctrl);
+    ui.show().unwrap();
+    ctrl.borrow().sync_to_ui(&ui);
+    window.set_size(slint::PhysicalSize::new(476, 456));
+    window.draw_if_needed(|_| {});
+
+    // Outside Dec 1 - Mar 1, the Snow option is hidden from Settings.
+    assert!(!ui.get_garland_available());
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Snow")
+            .next()
+            .is_none(),
+        "Snow segment must be hidden outside Dec 1 - Mar 1"
+    );
+
+    // Entering Dec 1 reveals the Snow segment and selects it cleanly.
+    ctrl.borrow_mut()
+        .cal_state
+        .update_today(LocalDate::new(2026, 12, 1).unwrap());
+    ctrl.borrow().sync_to_ui(&ui);
+    window.draw_if_needed(|_| {});
+    assert!(ui.get_garland_available());
+
+    let button_center = |label: &str| {
+        let elem = ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .unwrap_or_else(|| panic!("no decoration button labelled {label:?}"));
+        element_center(&elem)
+    };
+
+    let snow = button_center("Snow");
+    click(&ui, snow.x, snow.y);
+    assert_eq!(
+        ctrl.borrow().prefs.decoration,
+        PrefCalendarDecoration::Garland
+    );
+    assert!(ui.get_show_garland());
+    assert!(!ui.get_show_koi());
+
+    // Mutually exclusive with Koi.
+    let koi = button_center("Koi");
+    click(&ui, koi.x, koi.y);
+    assert!(ui.get_show_koi());
+    assert!(!ui.get_show_garland());
+
+    let snow = button_center("Snow");
+    click(&ui, snow.x, snow.y);
+    assert!(ui.get_show_garland());
+    assert!(!ui.get_show_koi());
+
+    // Still available on March 1 inclusive.
+    ctrl.borrow_mut()
+        .cal_state
+        .update_today(LocalDate::new(2027, 3, 1).unwrap());
+    ctrl.borrow().sync_to_ui(&ui);
+    assert!(ui.get_garland_available());
+    assert!(ui.get_show_garland());
+
+    // March 2 hides Snow in the UI while preserving the saved preference for next winter.
+    ctrl.borrow_mut()
+        .cal_state
+        .update_today(LocalDate::new(2027, 3, 2).unwrap());
+    ctrl.borrow().sync_to_ui(&ui);
+    window.draw_if_needed(|_| {});
+    assert!(!ui.get_garland_available());
+    assert!(!ui.get_show_garland());
+    assert_eq!(ui.get_decoration(), CalendarDecoration::None);
+    assert_eq!(
+        ctrl.borrow().prefs.decoration,
+        PrefCalendarDecoration::Garland
+    );
+    let saved = PreferencesStore::new(dir.clone()).load();
+    assert_eq!(
+        saved.preferences.decoration,
+        PrefCalendarDecoration::Garland
+    );
+
+    // Clicking the already-highlighted Off option off-season must not wipe saved Garland.
+    let off = button_center("Off");
+    click(&ui, off.x, off.y);
+    assert_eq!(
+        ctrl.borrow().prefs.decoration,
+        PrefCalendarDecoration::Garland
+    );
+    let saved = PreferencesStore::new(dir.clone()).load();
+    assert_eq!(
+        saved.preferences.decoration,
+        PrefCalendarDecoration::Garland
+    );
+
+    // Next December 1 automatically re-lights the garland.
+    ctrl.borrow_mut()
+        .cal_state
+        .update_today(LocalDate::new(2027, 12, 1).unwrap());
+    ctrl.borrow().sync_to_ui(&ui);
+    assert!(ui.get_garland_available());
+    assert!(ui.get_show_garland());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn winter_snow_clock_wraps_on_a_whole_number_of_every_flake_period() {
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    slint::platform::set_platform(Box::new(HeadlessPlatform { window })).unwrap();
+    let ui = AppWindow::new().unwrap();
+    let flakes = ui.global::<WinterSnowFlakes>().get_flakes();
+    assert!(flakes.row_count() > 0);
+    let whole = |value: f64| (value - value.round()).abs() < 1e-3;
+    assert!(whole(
+        KOI_CLOCK_WRAP_SECS / lightcal::morse::WINTER_MORSE_LOOP_SECS
+    ));
+    for flake in flakes.iter() {
+        for period in [flake.period, flake.sway_period] {
+            assert!(
+                whole(KOI_CLOCK_WRAP_SECS / f64::from(period)),
+                "{KOI_CLOCK_WRAP_SECS} s is not a whole number of {period} s"
+            );
+        }
+    }
+}
+
+#[test]
+fn winter_garland_keeps_header_clickable_and_uses_shared_zero_idle_timer() {
+    use lightcal::platform::WindowView;
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+    slint::platform::set_platform(Box::new(HeadlessPlatform {
+        window: window.clone(),
+    }))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-garland-header-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut ctrl = controller(&dir);
+    ctrl.settings_open = false;
+    ctrl.cal_state
+        .update_today(LocalDate::new(2026, 12, 9).unwrap());
+    ctrl.cal_state.return_to_today();
+    ctrl.prefs.set_decoration(PrefCalendarDecoration::Garland);
+    let prev_clicks = Rc::new(Cell::new(0u32));
+    let next_clicks = Rc::new(Cell::new(0u32));
+    let settings_clicks = Rc::new(Cell::new(0u32));
+    let cell_clicks = Rc::new(Cell::new(0u32));
+    {
+        let prev = Rc::clone(&prev_clicks);
+        ui.on_prev_month(move || prev.set(prev.get() + 1));
+    }
+    {
+        let next = Rc::clone(&next_clicks);
+        ui.on_next_month(move || next.set(next.get() + 1));
+    }
+    {
+        let settings = Rc::clone(&settings_clicks);
+        ui.on_open_settings(move |_| settings.set(settings.get() + 1));
+    }
+    {
+        let cells = Rc::clone(&cell_clicks);
+        ui.on_select_cell(move |_| cells.set(cells.get() + 1));
+    }
+    for (size, height) in [(DateSize::Standard, 456), (DateSize::Larger, 468)] {
+        ctrl.prefs.date_size = size;
+        ctrl.sync_to_ui(&ui);
+        ui.show().unwrap();
+        window.set_size(slint::PhysicalSize::new(376, height));
+        window.draw_if_needed(|_| {});
+        assert!(ui.get_show_garland());
+
+        prev_clicks.set(0);
+        next_clicks.set(0);
+        settings_clicks.set(0);
+        cell_clicks.set(0);
+
+        // Header buttons in the top strip remain clickable with the garland rendered behind them.
+        for (label, count) in [
+            ("Previous month", &prev_clicks),
+            ("Next month", &next_clicks),
+            ("Settings", &settings_clicks),
+        ] {
+            let btn = ElementHandle::find_by_accessible_label(&ui, label)
+                .next()
+                .unwrap_or_else(|| panic!("missing header button {label:?}"));
+            let center = element_center(&btn);
+            click(&ui, center.x, center.y);
+            assert_eq!(count.get(), 1, "{label} click was blocked by snow/garland");
+        }
+
+        // Day cells remain clickable behind falling snow and inter-row fairy lights.
+        let cell_label = ui
+            .get_cells()
+            .row_data(9)
+            .expect("december cell")
+            .accessible_label;
+        let cell_btn = ElementHandle::find_by_accessible_label(&ui, &cell_label)
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .expect("day cell button");
+        let center = element_center(&cell_btn);
+        click(&ui, center.x, center.y);
+        assert_eq!(cell_clicks.get(), 1, "day cell click blocked in {size:?}");
+    }
+
+    // Shared timer runs only while visible + OS animation effects are on.
+    let view = |on_screen, seen, animation_effects| WindowView {
+        on_screen,
+        seen,
+        animation_effects,
+    };
+    let running = || KOI_TIMER.with(|t| t.running());
+    wake_koi_with(&ui, view(true, true, true));
+    assert!(running());
+    assert!(ui.get_garland_twinkle());
+
+    // OS animations off: static steady lit bulbs (channels locked at 1.0) and zero timer.
+    set_decoration_clock(&ui, 1.09, true);
+    wake_koi_with(&ui, view(true, true, false));
+    assert!(!running());
+    assert!(!ui.get_garland_twinkle());
+    assert_eq!(ui.get_garland_morse_a(), 1.0);
+    assert_eq!(ui.get_garland_morse_b(), 1.0);
+    assert_eq!(ui.get_garland_morse_c(), 1.0);
+
+    // Hidden: stops both timer and watch.
+    wake_koi_with(&ui, view(false, false, true));
+    assert!(!running());
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3783,15 +4047,15 @@ fn settings_footer_update_controls_check_open_about_and_fit_all_locales() {
         let mut c = ctrl.borrow_mut();
         c.update_state = lightcal::updater::UpdateCheckState::UpdateAvailable {
             current_version: env!("CARGO_PKG_VERSION").into(),
-            latest_version: "1.4.0".into(),
-            release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.4.0".into(),
+            latest_version: "1.5.0".into(),
+            release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.5.0".into(),
         };
         for locale in locales {
             c.prefs.set_locale(locale);
             c.sync_to_ui(&ui);
             window.request_redraw();
             window.draw_if_needed(|_| {});
-            assert_eq!(ui.get_settings_strings().update_badge, "v1.4.0");
+            assert_eq!(ui.get_settings_strings().update_badge, "v1.5.0");
             let about_label = ui.get_about_link_text().to_string();
             let sponsor_label = ui.get_settings_strings().sponsor_label.to_string();
             let update_label = ui.get_settings_strings().update_short.to_string();
@@ -3880,8 +4144,8 @@ fn calendar_settings_gear_paints_update_dot_when_update_is_available() {
 
     ctrl.update_state = lightcal::updater::UpdateCheckState::UpdateAvailable {
         current_version: env!("CARGO_PKG_VERSION").into(),
-        latest_version: "1.4.0".into(),
-        release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.4.0".into(),
+        latest_version: "1.5.0".into(),
+        release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.5.0".into(),
     };
     ctrl.sync_to_ui(&ui);
     assert!(ui.get_update_is_available());
