@@ -4744,47 +4744,49 @@ fn main() {
         let sponsor_id = sponsor_item_id.clone();
         let quit_id = quit_item_id.clone();
 
-        muda::MenuEvent::set_event_handler(Some(move |ev: muda::MenuEvent| {
-            let id = ev.id;
-            let ui_w = ui_weak_menu.clone();
-            let open_id = open_id.clone();
-            let today_id = today_id.clone();
-            let settings_id = settings_id.clone();
-            let sponsor_id = sponsor_id.clone();
-            let quit_id = quit_id.clone();
+        muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(
+            move |ev: muda::MenuEvent| {
+                let id = ev.id;
+                let ui_w = ui_weak_menu.clone();
+                let open_id = open_id.clone();
+                let today_id = today_id.clone();
+                let settings_id = settings_id.clone();
+                let sponsor_id = sponsor_id.clone();
+                let quit_id = quit_id.clone();
 
-            let _ = slint::invoke_from_event_loop(move || {
-                if id == open_id {
-                    with_active_controller(&ui_w, |c, w| {
-                        c.sync_to_ui(w);
-                        show_application_window(w);
-                        bring_to_foreground();
-                    });
-                } else if id == today_id {
-                    with_active_controller(&ui_w, |c, w| {
-                        c.cal_state.update_today(current_local_date());
-                        c.cal_state.return_to_today();
-                        c.close_settings();
-                        c.sync_to_ui(w);
-                        show_application_window(w);
-                        bring_to_foreground();
-                    });
-                    request_visible_calendars(ui_w.clone(), use_synthetic);
-                } else if id == settings_id {
-                    with_active_controller(&ui_w, |c, w| {
-                        c.open_settings_tab(2); // App tab (language, startup, shortcut)
-                        c.sync_to_ui(w);
-                        show_application_window(w);
-                        bring_to_foreground();
-                    });
-                } else if id == sponsor_id {
-                    // Opens only the allowlisted GitHub Sponsors page in the browser.
-                    open_browser_link(lightcal::updater::SPONSOR_URL);
-                } else if id == quit_id {
-                    request_quit(&ui_w);
-                }
-            });
-        }));
+                let _ = slint::invoke_from_event_loop(move || {
+                    if id == open_id {
+                        with_active_controller(&ui_w, |c, w| {
+                            c.sync_to_ui(w);
+                            show_application_window(w);
+                            bring_to_foreground();
+                        });
+                    } else if id == today_id {
+                        with_active_controller(&ui_w, |c, w| {
+                            c.cal_state.update_today(current_local_date());
+                            c.cal_state.return_to_today();
+                            c.close_settings();
+                            c.sync_to_ui(w);
+                            show_application_window(w);
+                            bring_to_foreground();
+                        });
+                        request_visible_calendars(ui_w.clone(), use_synthetic);
+                    } else if id == settings_id {
+                        with_active_controller(&ui_w, |c, w| {
+                            c.open_settings_tab(2); // App tab (language, startup, shortcut)
+                            c.sync_to_ui(w);
+                            show_application_window(w);
+                            bring_to_foreground();
+                        });
+                    } else if id == sponsor_id {
+                        // Opens only the allowlisted GitHub Sponsors page in the browser.
+                        open_browser_link(lightcal::updater::SPONSOR_URL);
+                    } else if id == quit_id {
+                        request_quit(&ui_w);
+                    }
+                });
+            },
+        )));
     }
 
     #[cfg(target_os = "macos")]
