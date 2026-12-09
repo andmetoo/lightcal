@@ -8,6 +8,7 @@
 import { Theme, Motion } from "theme.slint";
 import { FadeIn, Icon, IconButton, TextButton } from "controls.slint";
 import { KoiPond } from "koi.slint";
+import { WinterGarland, WinterSnowfall, WinterRowGarlands, WinterSnowdrifts, WinterLedgeSnow } from "garland.slint";
 import { EventEditor, EditorPanel } from "editor.slint";
 import { CalendarDateSize, DayCellData, AgendaEventItem, AgendaChipRow, ShadedBand, LocalEditorText } from "types.slint";
 
@@ -444,7 +445,13 @@ export component CalendarView inherits Rectangle {
     in property <bool> show-event-dots;
     // Koi swim behind the dates (ADR 0013).
     in property <bool> show-koi: false;
-    // Pond time in seconds, advanced by Rust while the popup is on screen.
+    // Winter Snow decoration (ADR 0020): garland + snowfall + snowdrifts + inter-row lights.
+    in property <bool> show-garland: false;
+    in property <bool> garland-twinkle: true;
+    in property <float> garland-morse-a: 1.0;
+    in property <float> garland-morse-b: 1.0;
+    in property <float> garland-morse-c: 1.0;
+    // Pond/garland time in seconds, advanced by Rust while the popup is on screen.
     in property <float> koi-clock;
     in property <CalendarDateSize> date-size: CalendarDateSize.standard;
     // Keyboard navigation draws the focus ring on the selected day.
@@ -541,6 +548,8 @@ export component CalendarView inherits Rectangle {
     property <bool> scroll-cooldown: false;
     property <length> content-x: 14px;
     property <length> content-width: root.width - 28px;
+    property <length> grid-lead: root.show-week-numbers ? 26px : 0px;
+    property <length> grid-col-width: (root.content-width - self.grid-lead) / 7;
     property <length> day-font: Theme.day-font(root.date-size);
     property <length> tile-height: Theme.day-tile-height(root.date-size);
     property <length> row-height: Theme.week-row-height(root.date-size);
@@ -562,6 +571,60 @@ export component CalendarView inherits Rectangle {
     background: Theme.popup;
     clip: true;
 
+    // Flat shaded-weekday bands behind whole columns, softly inset, rendered behind
+    // the single snowfall instance so snowfall drifts cleanly across weekend bands.
+    for band in root.shaded-bands : Rectangle {
+        x: root.content-x + root.grid-lead + band.start * root.grid-col-width + 1px;
+        y: Theme.header-height;
+        width: band.span * root.grid-col-width - 2px;
+        height: 22px + 6 * root.row-height;
+        border-radius: 9px;
+        background: Theme.weekend-band;
+    }
+
+    // Soft ambient snowfall behind the header, grid, and agenda (ADR 0020).
+    if root.show-garland : WinterSnowfall {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        clock: root.koi-clock;
+    }
+
+    // Layered bottom snowdrifts inset cleanly inside the 1 px window border.
+    if root.show-garland : WinterSnowdrifts {
+        x: 1px;
+        y: root.height - 29px;
+        width: root.width - 2px;
+        height: 28px;
+        border-bottom-left-radius: Theme.radius-window - 1px;
+        border-bottom-right-radius: Theme.radius-window - 1px;
+    }
+
+    // Background hover tracker behind header controls so passing across the top bezel
+    // gently brightens the nearest bulb without ever intercepting header button clicks.
+    garland-hover := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 22px;
+        enabled: root.show-garland;
+    }
+
+    if root.show-garland : WinterGarland {
+        x: (parent.width - 376px) / 2;
+        y: 0px;
+        width: 376px;
+        height: 36px;
+        clock: root.koi-clock;
+        animate-twinkle: root.garland-twinkle;
+        morse-a: root.garland-morse-a;
+        morse-b: root.garland-morse-b;
+        morse-c: root.garland-morse-c;
+        pointer-inside: garland-hover.has-hover;
+        pointer-x: garland-hover.mouse-x - (parent.width - 376px) / 2;
+    }
+
     // ---------- Header (44 px) ----------
     HorizontalLayout {
         x: root.content-x;
@@ -569,8 +632,8 @@ export component CalendarView inherits Rectangle {
         width: root.content-width;
         height: Theme.header-height;
         padding-left: 4px;
-        padding-top: 8px;
-        padding-bottom: 8px;
+        padding-top: root.show-garland ? 13px : 8px;
+        padding-bottom: root.show-garland ? 3px : 8px;
         spacing: 2px;
 
         HorizontalLayout {
@@ -722,6 +785,14 @@ export component CalendarView inherits Rectangle {
         }
     }
 
+    // Delicate snow puffs resting atop the agenda divider shelf (strictly behind Week-6's focus ring).
+    if root.show-garland : WinterLedgeSnow {
+        x: root.content-x + 4px;
+        y: root.agenda-top - 5px;
+        width: root.content-width - 8px;
+        height: 6px;
+    }
+
     // ---------- Weekday row and grid (22 + 6 × row-height) ----------
     grid := TouchArea {
         x: root.content-x;
@@ -729,8 +800,8 @@ export component CalendarView inherits Rectangle {
         width: root.content-width;
         height: 22px + 6 * root.row-height;
 
-        property <length> lead: root.show-week-numbers ? 26px : 0px;
-        property <length> col-width: (self.width - self.lead) / 7;
+        property <length> lead: root.grid-lead;
+        property <length> col-width: root.grid-col-width;
 
         scroll-event(event) => {
             if (event.delta-y == 0) {
@@ -768,21 +839,24 @@ export component CalendarView inherits Rectangle {
             }
         }
 
-        // Flat shaded-weekday bands behind whole columns, softly inset.
-        for band in root.shaded-bands : Rectangle {
-            x: grid.lead + band.start * grid.col-width + 1px;
-            y: 0px;
-            width: band.span * grid.col-width - 2px;
-            height: grid.height;
-            border-radius: 9px;
-            background: Theme.weekend-band;
-        }
-
-        // Over the bands, under the weekday letters and dates.
+        // Over the weekend bands and snowfall, under the weekday letters and dates.
         if root.show-koi : KoiPond {
             clock: root.koi-clock;
             width: grid.width;
             height: grid.height;
+        }
+
+        if root.show-garland : WinterRowGarlands {
+            width: grid.width;
+            height: grid.height;
+            clock: root.koi-clock;
+            animate-twinkle: root.garland-twinkle;
+            morse-a: root.garland-morse-a;
+            morse-b: root.garland-morse-b;
+            morse-c: root.garland-morse-c;
+            lead: grid.lead;
+            col-width: grid.col-width;
+            row-height: root.row-height;
         }
 
         for wd[col] in root.weekday-headers : Text {

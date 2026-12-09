@@ -4,6 +4,7 @@ Documentation baseline: October 29, 2026; updated for the public repository on N
 
 | Document | Purpose |
 | --- | --- |
+| [Seasonal winter garland](decisions/0020-winter-garland.md) | Mutually exclusive Decoration selector (Off / Koi / Garland), Dec 1 – Mar 1 seasonal visibility, top-edge retro twinkle, and zero idle CPU gating |
 | [macOS support](decisions/0019-macos-support.md) | Owner-approved macOS port, EventKit and direct Outlook/Google calendars, menu bar text, and integration gate |
 | [macOS builds and releases](macos.md) | Universal bundle, tag workflow, signing, notarization, and remaining acceptance checks |
 | [Several accounts per provider](decisions/0018-multiple-accounts.md) | Up to five Google and five Microsoft accounts, account-scoped calendar IDs and credential migration |

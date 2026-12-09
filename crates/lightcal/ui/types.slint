@@ -6,6 +6,9 @@
 // Mirrors preferences::DateSize; Theme turns it into grid and window metrics.
 export enum CalendarDateSize { standard, large, larger }
 
+// Mutually exclusive calendar decoration (ADR 0013 & ADR 0020).
+export enum CalendarDecoration { none, koi, garland }
+
 export struct MarkColor {
     light: color,
     dark: color,

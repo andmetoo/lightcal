@@ -946,14 +946,67 @@ fn render_calendar_boards(
 
     // Koi pond behind the grid, at a fixed pond time so the boards are reproducible. At 260 s
     // the three koi are spread over the grid, which the README screenshot uses.
-    ctrl.prefs.show_koi = true;
+    ctrl.prefs
+        .set_decoration(lightcal::preferences::CalendarDecoration::Koi);
     ui.set_koi_clock(260.0);
     for theme in [ThemePreference::Light, ThemePreference::Dark] {
         ctrl.prefs.theme = theme;
         shot(ctrl, &format!("koi-{}", theme.as_str()))?;
     }
     ctrl.prefs.theme = ThemePreference::Light;
-    ctrl.prefs.show_koi = false;
+    ctrl.prefs
+        .set_decoration(lightcal::preferences::CalendarDecoration::None);
+
+    // Winter Snow decoration (Dec 1 – Mar 1 inclusive), mutually exclusive with Koi.
+    let winter_today = LocalDate::new(2026, 12, 9).unwrap();
+    ctrl.cal_state.update_today(winter_today);
+    ctrl.cal_state.return_to_today();
+    ctrl.prefs
+        .set_decoration(lightcal::preferences::CalendarDecoration::Garland);
+    let garland_shot = |ctrl: &AppController, name: &str, height: u32| {
+        ctrl.sync_to_ui(ui);
+        ui.set_garland_twinkle(true);
+        crate::set_decoration_clock(ui, 1.09, true);
+        helper.render_to_png(&out_dir.join(format!("calendar-{name}.png")), 376, height)
+    };
+    for (size, suffix, height) in [
+        (lightcal::preferences::DateSize::Standard, "", 456),
+        (lightcal::preferences::DateSize::Large, "-large", 456),
+        (lightcal::preferences::DateSize::Larger, "-larger", 468),
+    ] {
+        ctrl.prefs.date_size = size;
+        for theme in [ThemePreference::Dark, ThemePreference::Light] {
+            ctrl.prefs.theme = theme;
+            garland_shot(ctrl, &format!("garland{suffix}-{}", theme.as_str()), height)?;
+        }
+    }
+    ctrl.prefs.date_size = lightcal::preferences::DateSize::Standard;
+    ctrl.prefs.show_week_numbers = false;
+    ctrl.prefs.theme = ThemePreference::Dark;
+    garland_shot(ctrl, "garland-no-weeks-dark", 456)?;
+    ctrl.prefs.show_week_numbers = true;
+    // Check header clearance with long German month + "Heute" pill while Snow is on.
+    ctrl.prefs.set_locale(LocaleCode::De);
+    ctrl.prefs.theme = ThemePreference::Light;
+    ctrl.cal_state.navigate_months(1);
+    garland_shot(ctrl, "garland-de-light", 456)?;
+    ctrl.prefs.set_locale(LocaleCode::En);
+
+    // Busy multi-event agenda over bottom snowdrifts + divider ledge snow (Nov 26 with 4 events + expanded details).
+    ctrl.cal_state
+        .select_date(LocalDate::new(2026, 11, 26).unwrap());
+    let agenda_key = ctrl.agenda_key_at(0);
+    ctrl.toggle_agenda_event(&agenda_key);
+    for theme in [ThemePreference::Dark, ThemePreference::Light] {
+        ctrl.prefs.theme = theme;
+        garland_shot(ctrl, &format!("garland-agenda-{}", theme.as_str()), 456)?;
+    }
+    ctrl.agenda.expanded = None;
+
+    ctrl.cal_state.update_today(today);
+    ctrl.cal_state.return_to_today();
+    ctrl.prefs
+        .set_decoration(lightcal::preferences::CalendarDecoration::None);
 
     // Event details: Friday 13 November, Design review expanded.
     ctrl.cal_state
@@ -1306,12 +1359,13 @@ fn render_settings_snapshots(
     ctrl.update_state = UpdateCheckState::RateLimited;
     shot(ctrl, "about-error")?;
 
-    // The end of the Calendar tab, below the fold, with Koi pond on: its label in every
-    // language next to the switch.
+    // The end of the Calendar tab, below the fold, with Koi selected: its label in every
+    // language next to the decoration track.
     for locale in LocaleCode::ALL {
         reset(ctrl);
         ctrl.prefs.set_locale(locale);
-        ctrl.prefs.show_koi = true;
+        ctrl.prefs
+            .set_decoration(lightcal::preferences::CalendarDecoration::Koi);
         ctrl.settings_tab = 0;
         ctrl.prefs.theme = ThemePreference::Light;
         ctrl.sync_to_ui(ui);
@@ -1337,7 +1391,67 @@ fn render_settings_snapshots(
         )?;
         scroll(1000.0);
     }
-    ctrl.prefs.show_koi = false;
+
+    // Winter settings Calendar tab (Dec 1 – Mar 1): three-segment Decoration track with Snow.
+    let saved_today = ctrl.cal_state.today;
+    ctrl.cal_state
+        .update_today(LocalDate::new(2026, 12, 9).unwrap());
+    for (name, locale, theme) in [
+        (
+            "settings-calendar-winter-light",
+            LocaleCode::En,
+            ThemePreference::Light,
+        ),
+        (
+            "settings-calendar-winter-dark",
+            LocaleCode::En,
+            ThemePreference::Dark,
+        ),
+        (
+            "settings-calendar-winter-de-light",
+            LocaleCode::De,
+            ThemePreference::Light,
+        ),
+        (
+            "settings-calendar-winter-ru-light",
+            LocaleCode::Ru,
+            ThemePreference::Light,
+        ),
+        (
+            "settings-calendar-winter-pt-br-light",
+            LocaleCode::PtBr,
+            ThemePreference::Light,
+        ),
+        (
+            "settings-calendar-winter-ja-dark",
+            LocaleCode::Ja,
+            ThemePreference::Dark,
+        ),
+    ] {
+        reset(ctrl);
+        ctrl.prefs.set_locale(locale);
+        ctrl.prefs
+            .set_decoration(lightcal::preferences::CalendarDecoration::Garland);
+        ctrl.settings_tab = 0;
+        ctrl.prefs.theme = theme;
+        ctrl.sync_to_ui(ui);
+        helper.window.set_size(slint::PhysicalSize::new(476, 456));
+        helper.window.draw_if_needed(|_| {});
+        let scroll = |delta_y| {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(220.0, 220.0),
+                    delta_x: 0.0,
+                    delta_y,
+                });
+        };
+        scroll(-1000.0);
+        helper.render_to_png(&out_dir.join(format!("{name}.png")), 476, 456)?;
+        scroll(1000.0);
+    }
+    ctrl.cal_state.update_today(saved_today);
+    ctrl.prefs
+        .set_decoration(lightcal::preferences::CalendarDecoration::None);
 
     // Languages (Languages.dc.html): every tab and About in each non-English language.
     for locale in LocaleCode::ALL.into_iter().filter(|&l| l != LocaleCode::En) {

@@ -451,6 +451,11 @@ pub enum AgendaTiming {
     Later,
 }
 
+/// Returns `true` during the winter garland season: December 1 through March 1 inclusive.
+pub const fn is_winter_garland_season(date: LocalDate) -> bool {
+    date.month == 12 || date.month == 1 || date.month == 2 || (date.month == 3 && date.day == 1)
+}
+
 /// Orders an agenda: all-day events first, then timed events by start.
 pub fn sort_agenda(events: &mut [CalendarOccurrence]) {
     events.sort_by(|a, b| a.agenda_key().cmp(&b.agenda_key()));
@@ -1023,5 +1028,33 @@ mod tests {
         let next = next_occurrence_after(day, &events, &selected).unwrap();
         assert_eq!(next.event_id, "earlier");
         assert!(next_occurrence_after(day.add_days(9), &events, &selected).is_none());
+    }
+
+    #[test]
+    fn winter_garland_season_covers_dec_1_through_mar_1_inclusive() {
+        assert!(!is_winter_garland_season(
+            LocalDate::new(2026, 11, 30).unwrap()
+        ));
+        assert!(is_winter_garland_season(
+            LocalDate::new(2026, 12, 1).unwrap()
+        ));
+        assert!(is_winter_garland_season(
+            LocalDate::new(2026, 12, 31).unwrap()
+        ));
+        assert!(is_winter_garland_season(
+            LocalDate::new(2027, 1, 1).unwrap()
+        ));
+        assert!(is_winter_garland_season(
+            LocalDate::new(2027, 2, 28).unwrap()
+        ));
+        assert!(is_winter_garland_season(
+            LocalDate::new(2028, 2, 29).unwrap()
+        ));
+        assert!(is_winter_garland_season(
+            LocalDate::new(2027, 3, 1).unwrap()
+        ));
+        assert!(!is_winter_garland_season(
+            LocalDate::new(2027, 3, 2).unwrap()
+        ));
     }
 }

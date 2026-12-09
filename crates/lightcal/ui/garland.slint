@@ -1,0 +1,534 @@
+// Seasonal winter garland along the top bezel (Variant A, Dec 1 – Mar 1, ADR 0020).
+// Drawn behind the header controls with vector paths and small concentric halos
+// so the software renderer repaints only compact bulb regions during gentle twinkle.
+
+import { Theme, Motion } from "theme.slint";
+
+struct GarlandBulbSpec {
+    x: length,
+    y: length,
+    phase: angle,
+    kind: int,    // 0: amber, 1: coral, 2: spruce teal, 3: frost blue
+    channel: int, // 0: A, 1: B, 2: C (Morse chasing channel)
+}
+
+global GarlandLayout {
+    out property <[GarlandBulbSpec]> bulbs: [
+        { x: 38.4px,  y: 3.66px, phase: 0deg,   kind: 0, channel: 2 },
+        { x: 72.0px,  y: 4.20px, phase: 155deg, kind: 1, channel: 0 },
+        { x: 105.6px, y: 3.66px, phase: 290deg, kind: 2, channel: 1 },
+        { x: 154.4px, y: 3.66px, phase: 75deg,  kind: 3, channel: 2 },
+        { x: 188.0px, y: 4.20px, phase: 220deg, kind: 0, channel: 0 },
+        { x: 221.6px, y: 3.66px, phase: 35deg,  kind: 1, channel: 1 },
+        { x: 270.4px, y: 3.66px, phase: 190deg, kind: 2, channel: 2 },
+        { x: 304.0px, y: 4.20px, phase: 325deg, kind: 3, channel: 0 },
+        { x: 337.6px, y: 3.66px, phase: 110deg, kind: 0, channel: 1 },
+    ];
+}
+
+component GarlandBulb inherits Rectangle {
+    in property <GarlandBulbSpec> spec;
+    in property <float> clock: 0;
+    in property <bool> animate-twinkle: true;
+    in property <float> morse-a: 1.0;
+    in property <float> morse-b: 1.0;
+    in property <float> morse-c: 1.0;
+    in property <bool> hot: false;
+
+    // 4.0 s cycle divides KOI_CLOCK_WRAP_SECS (960 s) evenly for seamless wrap.
+    property <float> breath: root.animate-twinkle
+        ? (0.76 + 0.24 * sin(root.clock * 360deg / 4.0 + root.spec.phase))
+        : 1.0;
+    property <float> morse: root.spec.channel == 0 ? root.morse-a
+        : (root.spec.channel == 1 ? root.morse-b : root.morse-c);
+    property <float> glow: root.animate-twinkle
+        ? clamp(0.15 * root.breath + 0.85 * root.morse, 0.20, 1.0)
+        : 1.0;
+
+    // Smoothly eases across header button gaps to prevent abrupt hover flicker.
+    property <float> boost: root.hot ? 1.0 : 0.0;
+    animate boost {
+        duration: Motion.enabled ? 240ms : 0ms;
+        easing: ease-out;
+    }
+
+    property <color> bulb-fill: root.spec.kind == 0 ? (Theme.dark ? #F5BE58 : #D48616)
+        : (root.spec.kind == 1 ? (Theme.dark ? #E35B62 : #D6454E)
+        : (root.spec.kind == 2 ? (Theme.dark ? #4EC8B8 : #189483)
+        : (Theme.dark ? #79B4F2 : #3A7EC2)));
+
+    property <color> core-fill: root.spec.kind == 0 ? (Theme.dark ? #FFF3C4 : #FFFBE6)
+        : (root.spec.kind == 1 ? (Theme.dark ? #FFD8DA : #FFF0F1)
+        : (root.spec.kind == 2 ? (Theme.dark ? #D6FBF5 : #ECFFFC)
+        : (Theme.dark ? #DCEEFF : #F2F8FF)));
+
+    property <color> halo-fill: root.spec.kind == 0 ? (Theme.dark ? #F5BE58 : #E09424)
+        : (root.spec.kind == 1 ? (Theme.dark ? #E35B62 : #D6454E)
+        : (root.spec.kind == 2 ? (Theme.dark ? #4EC8B8 : #189483)
+        : (Theme.dark ? #79B4F2 : #3A7EC2)));
+
+    property <float> outer-alpha: (Theme.dark ? 0.24 : 0.15) * root.glow + (Theme.dark ? 0.18 : 0.12) * root.boost;
+    property <float> inner-alpha: (Theme.dark ? 0.36 : 0.26) * root.glow + (Theme.dark ? 0.22 : 0.16) * root.boost;
+    property <float> core-alpha: (Theme.dark ? 0.85 : 0.82) * root.glow + 0.18 * root.boost;
+
+    x: root.spec.x - 8px;
+    y: root.spec.y - 1.2px;
+    width: 16px;
+    height: 14px;
+
+    // Outer ambient bloom
+    Rectangle {
+        x: 3px;
+        y: -0.6px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: root.halo-fill;
+        opacity: root.outer-alpha;
+    }
+
+    // Inner concentrated halo
+    Rectangle {
+        x: 4.5px;
+        y: 1.2px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: root.halo-fill;
+        opacity: root.inner-alpha;
+    }
+
+    // Socket cap
+    Rectangle {
+        x: 6.5px;
+        y: 0.6px;
+        width: 3px;
+        height: 1.6px;
+        border-radius: 0.5px;
+        background: Theme.dark ? #5A574C : #787266;
+    }
+
+    // Tapered C6 teardrop bulb body (4.8 × 5.8 px, cleanly clear of header controls)
+    Path {
+        x: 5.6px;
+        y: 1.8px;
+        width: 4.8px;
+        height: 5.8px;
+        viewbox-width: 12;
+        viewbox-height: 14;
+        fill: root.bulb-fill;
+        opacity: clamp(0.45 + 0.55 * root.glow + 0.20 * root.boost, 0.45, 1.0);
+        MoveTo { x: 4.5; y: 0; }
+        CubicTo { control-1-x: 4.0; control-1-y: 3.5; control-2-x: 0.8; control-2-y: 6.5; x: 1.2; y: 10.2; }
+        CubicTo { control-1-x: 1.6; control-1-y: 12.6; control-2-x: 3.6; control-2-y: 14.0; x: 6.0; y: 14.0; }
+        CubicTo { control-1-x: 8.4; control-1-y: 14.0; control-2-x: 10.4; control-2-y: 12.6; x: 10.8; y: 10.2; }
+        CubicTo { control-1-x: 11.2; control-1-y: 6.5; control-2-x: 8.0; control-2-y: 3.5; x: 7.5; y: 0; }
+        Close { }
+    }
+
+    // Filament core specular highlight
+    Rectangle {
+        x: 7.1px;
+        y: 4.0px;
+        width: 1.8px;
+        height: 2.2px;
+        border-radius: 0.9px;
+        background: root.core-fill;
+        opacity: root.core-alpha;
+    }
+}
+
+export component WinterGarland inherits Rectangle {
+    in property <float> clock: 0;
+    in property <bool> animate-twinkle: true;
+    in property <float> morse-a: 1.0;
+    in property <float> morse-b: 1.0;
+    in property <float> morse-c: 1.0;
+    in property <bool> pointer-inside: false;
+    in property <length> pointer-x: -100px;
+
+    clip: true;
+
+    // Fine 3-scallop catenary cord draped along the very top edge.
+    Path {
+        x: 0px;
+        y: 0px;
+        width: 376px;
+        height: 16px;
+        viewbox-width: 376;
+        viewbox-height: 16;
+        fill: transparent;
+        stroke: Theme.dark ? #3E3D35 : #9E978B;
+        stroke-width: 1.2px;
+        stroke-line-cap: round;
+        opacity: Theme.dark ? 0.85 : 0.64;
+        commands: "M 14 2.6 Q 72 5.8 130 2.6 Q 188 5.8 246 2.6 Q 304 5.8 362 2.6";
+    }
+
+    for bulb in GarlandLayout.bulbs : GarlandBulb {
+        spec: bulb;
+        clock: root.clock;
+        animate-twinkle: root.animate-twinkle;
+        morse-a: root.morse-a;
+        morse-b: root.morse-b;
+        morse-c: root.morse-c;
+        hot: root.pointer-inside && abs(bulb.x - root.pointer-x) < 22px;
+    }
+}
+
+// Single snowflake in the WinterSnowfall ambient drift layer (ADR 0020).
+// Every period and sway-period divides KOI_CLOCK_WRAP_SECS (960 s) evenly.
+export struct SnowFlakeSpec {
+    x0: float,
+    y0: float,
+    size: float,
+    period: float,
+    sway: float,
+    sway-period: float,
+    phase: angle,
+    alpha-dark: float,
+    alpha-light: float,
+    crystal: bool,
+}
+
+// Exported so Rust unit tests verify every period divides KOI_CLOCK_WRAP_SECS (960 s).
+export global WinterSnowFlakes {
+    out property <[SnowFlakeSpec]> flakes: [
+        // Subtle distant snow (1.8-2.2 px)
+        { x0: 0.06, y0: 0.10, size: 2.0, period: 24.0, sway: 5.0, sway-period: 12.0, phase: 12deg,  alpha-dark: 0.18, alpha-light: 0.22, crystal: false },
+        { x0: 0.16, y0: 0.62, size: 1.8, period: 30.0, sway: 4.5, sway-period: 15.0, phase: 80deg,  alpha-dark: 0.16, alpha-light: 0.20, crystal: false },
+        { x0: 0.29, y0: 0.81, size: 2.2, period: 32.0, sway: 5.5, sway-period: 16.0, phase: 145deg, alpha-dark: 0.19, alpha-light: 0.23, crystal: false },
+        { x0: 0.43, y0: 0.24, size: 2.0, period: 24.0, sway: 5.0, sway-period: 20.0, phase: 215deg, alpha-dark: 0.17, alpha-light: 0.21, crystal: false },
+        { x0: 0.57, y0: 0.72, size: 1.9, period: 30.0, sway: 4.5, sway-period: 12.0, phase: 270deg, alpha-dark: 0.18, alpha-light: 0.22, crystal: false },
+        { x0: 0.71, y0: 0.14, size: 2.1, period: 32.0, sway: 5.5, sway-period: 16.0, phase: 310deg, alpha-dark: 0.19, alpha-light: 0.23, crystal: false },
+        { x0: 0.84, y0: 0.54, size: 1.8, period: 24.0, sway: 4.5, sway-period: 15.0, phase: 45deg,  alpha-dark: 0.16, alpha-light: 0.20, crystal: false },
+        { x0: 0.94, y0: 0.87, size: 2.2, period: 30.0, sway: 5.0, sway-period: 20.0, phase: 190deg, alpha-dark: 0.20, alpha-light: 0.24, crystal: false },
+
+        // Mid-depth soft flakes (2.4-2.7 px, well below 4 px event-dot diameter)
+        { x0: 0.12, y0: 0.38, size: 2.5, period: 20.0, sway: 7.0, sway-period: 16.0, phase: 55deg,  alpha-dark: 0.23, alpha-light: 0.26, crystal: false },
+        { x0: 0.36, y0: 0.58, size: 2.7, period: 16.0, sway: 7.5, sway-period: 12.0, phase: 165deg, alpha-dark: 0.25, alpha-light: 0.27, crystal: false },
+        { x0: 0.48, y0: 0.06, size: 2.4, period: 20.0, sway: 6.5, sway-period: 15.0, phase: 240deg, alpha-dark: 0.22, alpha-light: 0.25, crystal: false },
+        { x0: 0.63, y0: 0.44, size: 2.6, period: 16.0, sway: 7.0, sway-period: 20.0, phase: 330deg, alpha-dark: 0.24, alpha-light: 0.26, crystal: false },
+        { x0: 0.78, y0: 0.77, size: 2.5, period: 20.0, sway: 6.5, sway-period: 12.0, phase: 95deg,  alpha-dark: 0.23, alpha-light: 0.25, crystal: false },
+        { x0: 0.89, y0: 0.21, size: 2.7, period: 16.0, sway: 7.5, sway-period: 16.0, phase: 285deg, alpha-dark: 0.26, alpha-light: 0.28, crystal: false },
+
+        // Hero ice crystals (crossed 1 px arms + tiny center glint, strictly in open space)
+        { x0: 0.19, y0: 0.30, size: 2.3, period: 16.0, sway: 8.5, sway-period: 15.0, phase: 120deg, alpha-dark: 0.22, alpha-light: 0.24, crystal: false },
+        { x0: 0.18, y0: 0.76, size: 4.6, period: 16.0, sway: 8.0, sway-period: 15.0, phase: 140deg, alpha-dark: 0.28, alpha-light: 0.29, crystal: true },
+        { x0: 0.41, y0: 0.82, size: 5.0, period: 15.0, sway: 9.0, sway-period: 20.0, phase: 205deg, alpha-dark: 0.32, alpha-light: 0.33, crystal: true },
+        { x0: 0.67, y0: 0.66, size: 4.6, period: 16.0, sway: 8.0, sway-period: 12.0, phase: 25deg,  alpha-dark: 0.28, alpha-light: 0.30, crystal: true },
+        { x0: 0.86, y0: 0.68, size: 4.8, period: 15.0, sway: 8.5, sway-period: 16.0, phase: 255deg, alpha-dark: 0.30, alpha-light: 0.31, crystal: true },
+    ];
+}
+
+// Gentle ambient falling snow layer drawn behind headers, dates, and agenda.
+export component WinterSnowfall inherits Rectangle {
+    in property <float> clock: 0;
+
+    clip: true;
+
+    for flake in WinterSnowFlakes.flakes : Rectangle {
+        property <float> progress: mod(root.clock / flake.period + flake.y0, 1.0);
+        property <length> gx: flake.x0 * root.width
+            + flake.sway * 1px * sin(root.clock * 360deg / flake.sway-period + flake.phase);
+        property <length> gy: -10px + self.progress * (root.height + 20px);
+        property <float> edge-fade: min(self.progress / 0.08, min((1.0 - self.progress) / 0.10, 1.0));
+
+        x: self.gx - flake.size * 0.5px;
+        y: self.gy - flake.size * 0.5px;
+        width: flake.size * 1px;
+        height: flake.size * 1px;
+        opacity: (Theme.dark ? flake.alpha-dark : flake.alpha-light) * self.edge-fade;
+
+        if !flake.crystal : Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: parent.width / 2;
+            background: Theme.dark ? #DCE9F7 : #7AA7D1;
+        }
+
+        if flake.crystal : Rectangle {
+            width: 100%;
+            height: 100%;
+
+            Rectangle {
+                x: 0px;
+                y: (parent.height - 1px) / 2;
+                width: parent.width;
+                height: 1px;
+                border-radius: 0.5px;
+                background: Theme.dark ? #E8F2FC : #759CC2;
+            }
+            Rectangle {
+                x: (parent.width - 1px) / 2;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                border-radius: 0.5px;
+                background: Theme.dark ? #E8F2FC : #759CC2;
+            }
+            Rectangle {
+                x: (parent.width - 1.8px) / 2;
+                y: (parent.height - 1.8px) / 2;
+                width: 1.8px;
+                height: 1.8px;
+                border-radius: 0.9px;
+                background: Theme.dark ? #F5FAFF : #6A94BD;
+            }
+        }
+    }
+}
+
+component WinterRowStrand inherits Rectangle {
+    in property <float> clock: 0;
+    in property <bool> animate-twinkle: true;
+    in property <float> morse-a: 1.0;
+    in property <float> morse-b: 1.0;
+    in property <float> morse-c: 1.0;
+    in property <length> lead: 26px;
+    in property <length> col-width: 46px;
+    in property <length> seam-y: 86px;
+    in property <int> palette-offset: 0;
+    in property <int> channel-offset: 0;
+    in property <angle> phase-offset: 0deg;
+
+    x: 0px;
+    y: root.seam-y - 6px;
+    height: 14px;
+
+    // Gentle 7-arch downward catenary cord across the 7 column spans.
+    Path {
+        x: root.lead;
+        y: 3px;
+        width: root.width - root.lead;
+        height: 6px;
+        viewbox-width: 700;
+        viewbox-height: 6;
+        fill: transparent;
+        stroke: Theme.dark ? #B4AF9E : #857E71;
+        stroke-width: 0.85px;
+        opacity: Theme.dark ? 0.20 : 0.20;
+        commands: "M 0 1.2 Q 50 4.6 100 1.2 Q 150 4.6 200 1.2 Q 250 4.6 300 1.2 Q 350 4.6 400 1.2 Q 450 4.6 500 1.2 Q 550 4.6 600 1.2 Q 650 4.6 700 1.2";
+    }
+
+    // Real miniature C6 teardrop retro bulbs hanging at each upward cord cusp,
+    // clearing numerals, event dots, and 12 px keyboard focus rings across all sizes.
+    for col in [1, 2, 3, 4, 5, 6] : Rectangle {
+        property <float> breath: root.animate-twinkle
+            ? (0.76 + 0.24 * sin(root.clock * 360deg / 4.0 + col * 65deg + root.phase-offset))
+            : 1.0;
+        property <int> ch-idx: mod(col + root.channel-offset, 3);
+        property <float> morse: self.ch-idx == 0 ? root.morse-a
+            : (self.ch-idx == 1 ? root.morse-b : root.morse-c);
+        property <float> glow: root.animate-twinkle
+            ? clamp(0.15 * self.breath + 0.85 * self.morse, 0.20, 1.0)
+            : 1.0;
+        property <int> kind: mod(col + root.palette-offset, 4);
+        property <color> bulb-fill: self.kind == 0 ? (Theme.dark ? #F5BE58 : #D48616)
+            : (self.kind == 1 ? (Theme.dark ? #E35B62 : #D6454E)
+            : (self.kind == 2 ? (Theme.dark ? #4EC8B8 : #189483)
+            : (Theme.dark ? #79B4F2 : #3A7EC2)));
+        property <color> core-fill: self.kind == 0 ? (Theme.dark ? #FFF3C4 : #FFFBE6)
+            : (self.kind == 1 ? (Theme.dark ? #FFD8DA : #FFF0F1)
+            : (self.kind == 2 ? (Theme.dark ? #D6FBF5 : #ECFFFC)
+            : (Theme.dark ? #DCEEFF : #F2F8FF)));
+
+        x: root.lead + col * root.col-width - 6px;
+        y: 0.4px;
+        width: 12px;
+        height: 12px;
+
+        // Soft two-ring ambient halo
+        Rectangle {
+            x: 1.2px;
+            y: 1.6px;
+            width: 9.6px;
+            height: 9.6px;
+            border-radius: 4.8px;
+            background: parent.bulb-fill;
+            opacity: (Theme.dark ? 0.16 : 0.11) * parent.glow;
+        }
+
+        Rectangle {
+            x: 3.0px;
+            y: 3.4px;
+            width: 6.0px;
+            height: 6.0px;
+            border-radius: 3.0px;
+            background: parent.bulb-fill;
+            opacity: (Theme.dark ? 0.26 : 0.18) * parent.glow;
+        }
+
+        // Socket cap anchored onto cord cusp
+        Rectangle {
+            x: 4.9px;
+            y: 3.2px;
+            width: 2.2px;
+            height: 1.2px;
+            border-radius: 0.4px;
+            background: Theme.dark ? #5A574C : #787266;
+        }
+
+        // Tapered miniature C6 teardrop glass shell (3.8 × 4.8 px)
+        Path {
+            x: 4.1px;
+            y: 4.2px;
+            width: 3.8px;
+            height: 4.8px;
+            viewbox-width: 12;
+            viewbox-height: 14;
+            fill: parent.bulb-fill;
+            opacity: 0.45 + 0.55 * parent.glow;
+            MoveTo { x: 4.5; y: 0; }
+            CubicTo { control-1-x: 4.0; control-1-y: 3.5; control-2-x: 0.8; control-2-y: 6.5; x: 1.2; y: 10.2; }
+            CubicTo { control-1-x: 1.6; control-1-y: 12.6; control-2-x: 3.6; control-2-y: 14.0; x: 6.0; y: 14.0; }
+            CubicTo { control-1-x: 8.4; control-1-y: 14.0; control-2-x: 10.4; control-2-y: 12.6; x: 10.8; y: 10.2; }
+            CubicTo { control-1-x: 11.2; control-1-y: 6.5; control-2-x: 8.0; control-2-y: 3.5; x: 7.5; y: 0; }
+            Close { }
+        }
+
+        // Incandescent filament core highlight
+        Rectangle {
+            x: 5.25px;
+            y: 5.6px;
+            width: 1.5px;
+            height: 1.8px;
+            border-radius: 0.75px;
+            background: parent.core-fill;
+            opacity: 0.25 + 0.75 * parent.glow;
+        }
+    }
+}
+
+// Scale-aware inter-row retro teardrop strands behind dates (rows 2 and 4 seams across Standard/Large/Larger).
+export component WinterRowGarlands inherits Rectangle {
+    in property <float> clock: 0;
+    in property <bool> animate-twinkle: true;
+    in property <float> morse-a: 1.0;
+    in property <float> morse-b: 1.0;
+    in property <float> morse-c: 1.0;
+    in property <length> lead: 26px;
+    in property <length> col-width: 46px;
+    in property <length> row-height: 32px;
+
+    WinterRowStrand {
+        width: parent.width;
+        clock: root.clock;
+        animate-twinkle: root.animate-twinkle;
+        morse-a: root.morse-a;
+        morse-b: root.morse-b;
+        morse-c: root.morse-c;
+        lead: root.lead;
+        col-width: root.col-width;
+        seam-y: 22px + 2 * root.row-height;
+        palette-offset: 0;
+        channel-offset: 0;
+        phase-offset: 20deg;
+    }
+
+    WinterRowStrand {
+        width: parent.width;
+        clock: root.clock;
+        animate-twinkle: root.animate-twinkle;
+        morse-a: root.morse-a;
+        morse-b: root.morse-b;
+        morse-c: root.morse-c;
+        lead: root.lead;
+        col-width: root.col-width;
+        seam-y: 22px + 4 * root.row-height;
+        palette-offset: 2;
+        channel-offset: 1;
+        phase-offset: 185deg;
+    }
+}
+
+// Layered asymmetric winter snowdrifts along the bottom bezel (keeps >= 4.5:1 AA for dimmed agenda text).
+export component WinterSnowdrifts inherits Rectangle {
+    clip: true;
+
+    // Back drift ridge (crested slightly right-of-center for asymmetric layering)
+    Path {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 374;
+        viewbox-height: 28;
+        fill: Theme.dark ? #1D2228 : #DDE9F4;
+        opacity: Theme.dark ? 0.88 : 0.92;
+        commands: "M 0 28 L 0 18 C 36 16 74 19 112 13 C 154 6 200 10 248 16 C 288 21 324 10 356 12 C 364 13 370 15 374 16 L 374 28 Z";
+    }
+
+    Path {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 374;
+        viewbox-height: 28;
+        fill: transparent;
+        stroke: Theme.dark ? #9BB8D4 : #BCD2E6;
+        stroke-width: 0.8px;
+        opacity: Theme.dark ? 0.14 : 0.38;
+        commands: "M 0 18 C 36 16 74 19 112 13 C 154 6 200 10 248 16 C 288 21 324 10 356 12 C 364 13 370 15 374 16";
+    }
+
+    // Front drift pillow (crested left and far-right so layers intertwine naturally)
+    Path {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 374;
+        viewbox-height: 28;
+        fill: Theme.dark ? #21272E : #F1F6FB;
+        opacity: Theme.dark ? 0.92 : 0.96;
+        commands: "M 0 28 L 0 15 C 34 10 72 13 118 20 C 170 26 226 17 282 14 C 316 12 348 15 374 20 L 374 28 Z";
+    }
+
+    Path {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 374;
+        viewbox-height: 28;
+        fill: transparent;
+        stroke: Theme.dark ? #CFE4F7 : #C4D7E8;
+        stroke-width: 0.85px;
+        opacity: Theme.dark ? 0.15 : 0.36;
+        commands: "M 0 15 C 34 10 72 13 118 20 C 170 26 226 17 282 14 C 316 12 348 15 374 20";
+    }
+}
+
+// Delicate windswept snow puffs resting strictly above the agenda-top divider hairline.
+export component WinterLedgeSnow inherits Rectangle {
+    clip: true;
+
+    // Puff fills (open top edge stroked separately below so zero baseline line overlaps divider)
+    Path {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 340;
+        viewbox-height: 6;
+        fill: Theme.dark ? #282F38 : #F7FAFE;
+        opacity: Theme.dark ? 0.90 : 0.96;
+        commands: "M 14 5.5 C 24 1.6 46 1.2 66 3.0 C 78 4.1 88 5.0 96 5.5 Z M 176 5.5 C 188 2.2 212 1.8 234 3.6 C 245 4.5 255 5.1 262 5.5 Z M 290 5.5 C 298 3.2 312 3.0 326 4.4 C 331 4.9 335 5.3 337 5.5 Z";
+    }
+
+    Path {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 340;
+        viewbox-height: 6;
+        fill: transparent;
+        stroke: Theme.dark ? #C5DCF2 : #9EBCD8;
+        stroke-width: 0.65px;
+        opacity: Theme.dark ? 0.22 : 0.28;
+        commands: "M 14 5.5 C 24 1.6 46 1.2 66 3.0 C 78 4.1 88 5.0 96 5.5 M 176 5.5 C 188 2.2 212 1.8 234 3.6 C 245 4.5 255 5.1 262 5.5 M 290 5.5 C 298 3.2 312 3.0 326 4.4 C 331 4.9 335 5.3 337 5.5";
+    }
+}
