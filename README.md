@@ -84,6 +84,10 @@ Lightcal never changes your connected calendars and has no telemetry. It goes on
 
 Lightcal is free and open source. If it is useful to you, you can [sponsor its development on GitHub](https://github.com/sponsors/andmetoo), monthly or [one time](https://github.com/sponsors/andmetoo?frequency=one-time).
 
+## Mentions
+
+<a href="https://origintech.live/products/lightcal"><img src="https://origintech.live/badge.svg" alt="Lightcal — featured on Origin Tech" width="200" height="44"></a>
+
 ## License
 
 Lightcal is licensed under [GPL-3.0-only](LICENSE). Copyright (c) 2026 Lightcal contributors.
