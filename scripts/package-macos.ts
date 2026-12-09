@@ -49,6 +49,7 @@ const buildVersions = await new Response(inspection.stdout).text();
 if (await inspection.exited !== 0) throw new Error("Could not inspect executable deployment targets.");
 validateMacDeploymentTarget(buildVersions);
 for (const name of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) await cp(join(root, name), join(contents, "Resources", name));
+await cp(join(root, "crates/lightcal/assets/fonts/ibm-plex-sans/LICENSE.txt"), join(contents, "Resources/IBM-Plex-Sans-LICENSE.txt"));
 const iconSource = join(out, "app-icon.png");
 await run("target/" + (process.arch === "arm64" ? "aarch64" : "x86_64") + "-apple-darwin/release/lightcal", "--export-app-icon-png", iconSource);
 const icons = join(out, "Lightcal.iconset");

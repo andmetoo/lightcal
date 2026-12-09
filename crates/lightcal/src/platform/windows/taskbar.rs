@@ -765,9 +765,9 @@ mod tests {
     #[test]
     fn native_preview_bitmap_is_32_bit_and_fits_dwm_bounds() {
         let image = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-            &[240u8, 40, 50, 255].repeat(352 * 432),
-            352,
-            432,
+            &[240u8, 40, 50, 255].repeat(376 * 456),
+            376,
+            456,
         );
         let bitmap = unsafe { Bitmap::from_image(&image, 200, 150) }.unwrap();
         let mut dib: DIBSECTION = unsafe { std::mem::zeroed() };
@@ -1004,8 +1004,8 @@ mod tests {
                 std::ptr::null_mut(),
                 0,
                 0,
-                448,
-                360,
+                476,
+                456,
                 SWP_NOMOVE | SWP_NOZORDER,
             );
         }
@@ -1048,9 +1048,9 @@ mod tests {
 
     fn red_calendar() -> Option<SharedPixelBuffer<Rgba8Pixel>> {
         Some(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-            &[240u8, 40, 50, 255].repeat(352 * 432),
-            352,
-            432,
+            &[240u8, 40, 50, 255].repeat(376 * 456),
+            376,
+            456,
         ))
     }
 

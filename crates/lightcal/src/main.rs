@@ -57,27 +57,19 @@ use std::rc::Rc;
 
 slint::include_modules!();
 
-/// Picks the UI font for the language. Keeps the UI on Segoe UI when Segoe UI Variable is
-/// missing (Windows 10): Slint 1.18 falls back to the generic sans-serif family (Arial on
-/// Windows) for an unknown name, so the static face is selected explicitly. Simplified
-/// Chinese uses Microsoft YaHei UI, because Slint's fallback otherwise takes CJK glyphs from
-/// a Japanese face that lacks many simplified characters.
+/// Picks the UI font for the language: bundled IBM Plex Sans for all Latin and Cyrillic
+/// locales across Windows and macOS, with native CJK system faces for Chinese, Japanese,
+/// and Korean so every script renders cleanly without bloating the binary.
 pub(crate) fn apply_system_font(ui: &AppWindow, locale: LocaleCode) {
     let family = if cfg!(target_os = "macos") {
-        // Native macOS San Francisco system font (`SFNS.ttf`, exposed as `.SF NS`),
-        // with native CJK system faces for Chinese, Japanese and Korean.
         match locale {
             LocaleCode::ZhHans => "PingFang SC",
             LocaleCode::Ja => "Hiragino Sans",
             LocaleCode::Ko => "Apple SD Gothic Neo",
-            _ => ".SF NS",
+            _ => "IBM Plex Sans",
         }
-    } else if let Some(family) = language_font(locale) {
-        family
-    } else if segoe_ui_variable_installed() {
-        "Segoe UI Variable Text"
     } else {
-        "Segoe UI"
+        language_font(locale).unwrap_or("IBM Plex Sans")
     };
     let theme = ui.global::<Theme>();
     if theme.get_font_family() != family {
@@ -91,12 +83,6 @@ fn language_font(locale: LocaleCode) -> Option<&'static str> {
 }
 
 #[cfg(windows)]
-fn segoe_ui_variable_installed() -> bool {
-    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FOUND.get_or_init(|| system_font_file_exists("SegUIVar.ttf"))
-}
-
-#[cfg(windows)]
 fn yahei_installed() -> bool {
     static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FOUND.get_or_init(|| system_font_file_exists("msyh.ttc"))
@@ -105,12 +91,6 @@ fn yahei_installed() -> bool {
 #[cfg(windows)]
 fn system_font_file_exists(file: &str) -> bool {
     lightcal::platform::windows::system_fonts_dir().is_some_and(|fonts| fonts.join(file).is_file())
-}
-
-/// Off Windows the named family is absent and Slint uses its sans-serif fallback.
-#[cfg(not(windows))]
-fn segoe_ui_variable_installed() -> bool {
-    true
 }
 
 #[cfg(not(windows))]
@@ -186,6 +166,8 @@ pub(crate) struct AppController {
     pub(crate) google_error: String,
     pub(crate) microsoft_error: String,
     pub(crate) ics_feed_errors: std::collections::BTreeMap<String, String>,
+    /// Persistent one-time state for the Thank-You dialog; `None` in demo mode, snapshots, and ordinary tests.
+    pub(crate) thanks_store: Option<lightcal::thanks::ThanksStore>,
     /// Calendar popup agenda: expanded and copied events.
     pub(crate) agenda: calendar_view::AgendaUiState,
     /// When calendars last loaded successfully; drives "Updated … ago" in Accounts.
@@ -495,9 +477,9 @@ fn resolve_dark_mode(theme: ThemePreference) -> bool {
 
 fn target_logical_size(settings_open: bool, calendar_height: f32) -> (f32, f32) {
     if settings_open {
-        (448.0, calendar_height)
+        (476.0, calendar_height)
     } else {
-        (352.0, calendar_height)
+        (376.0, calendar_height)
     }
 }
 
@@ -2541,6 +2523,7 @@ fn show_application_window(ui: &AppWindow) {
     if QUITTING.with(std::cell::Cell::get) {
         return;
     }
+    let was_open = application_window_is_open(ui);
     let _ = ui.show();
     // Showing places the window once; it is placed again only if that did not land.
     #[cfg(windows)]
@@ -2569,9 +2552,37 @@ fn show_application_window(ui: &AppWindow) {
     }
     ui.invoke_focus_calendar_keys();
     wake_koi(ui);
+    if !was_open && !ui.get_settings_open() {
+        let gen = THANKS_SHOW_GEN.with(|slot| {
+            let next = slot.get().wrapping_add(1);
+            slot.set(next);
+            next
+        });
+        let ui_weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(250), move || {
+            if THANKS_SHOW_GEN.with(std::cell::Cell::get) != gen {
+                return;
+            }
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            if ui.get_settings_open() || !application_window_is_open(&ui) {
+                return;
+            }
+            let today = current_local_date();
+            let mut should_show = false;
+            with_active_controller(&ui_weak, |c, _| {
+                should_show = c.maybe_trigger_thanks_on(today);
+            });
+            if should_show {
+                show_thanks_prompt(&ui_weak);
+            }
+        });
+    }
 }
 
 fn hide_application_window(ui: &AppWindow) {
+    THANKS_SHOW_GEN.with(|slot| slot.set(slot.get().wrapping_add(1)));
     #[cfg(target_os = "macos")]
     lightcal::platform::macos::cancel_transition(ui.window());
     // The window hides under the pointer (the header − button); without this the button
@@ -3210,6 +3221,151 @@ fn open_quit_prompt(prompt: QuitPrompt, proceed: Rc<dyn Fn()>) {
     QUIT_ASK.with(|slot| *slot.borrow_mut() = Some(QuitAsk { prompt, proceed }));
 }
 
+thread_local! {
+    static THANKS_PROMPT: RefCell<Option<ThanksPrompt>> = const { RefCell::new(None) };
+    static THANKS_SHOW_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn populate_thanks_prompt(prompt: &ThanksPrompt, locale: LocaleCode) {
+    let text = lightcal::i18n::thanks_text(locale);
+    prompt.set_window_title(text.window_title.into());
+    prompt.set_heading(text.heading.into());
+    prompt.set_body_1(text.body_1.into());
+    prompt.set_body_2(text.body_2.into());
+    prompt.set_star_label(text.star_label.into());
+    prompt.set_feedback_label(text.feedback_label.into());
+    prompt.set_reddit_label(text.reddit_label.into());
+    prompt.set_share_heading(text.share_heading.into());
+    prompt.set_copy_label(text.copy_label.into());
+    prompt.set_copied_label(text.copied_label.into());
+    prompt.set_once_note(text.once_note.into());
+    prompt.set_sponsor_label(text.sponsor_label.into());
+    prompt.set_close_label(text.close_label.into());
+}
+
+fn close_thanks_prompt() {
+    let open = THANKS_PROMPT.with(|slot| slot.borrow().as_ref().map(ThanksPrompt::clone_strong));
+    if let Some(prompt) = open {
+        let _ = prompt.hide();
+    }
+    slint::Timer::single_shot(std::time::Duration::ZERO, || {
+        THANKS_PROMPT.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot
+                .as_ref()
+                .is_some_and(|prompt| !prompt.window().is_visible())
+            {
+                slot.take();
+            }
+        });
+    });
+}
+
+fn show_thanks_prompt(ui_weak: &slint::Weak<AppWindow>) {
+    let Some(ui) = ui_weak.upgrade() else {
+        return;
+    };
+    let theme = ui.global::<Theme>();
+    let dark = theme.get_dark();
+    let font_family = theme.get_font_family();
+    let existing =
+        THANKS_PROMPT.with(|slot| slot.borrow().as_ref().map(ThanksPrompt::clone_strong));
+    if let Some(prompt) = existing {
+        prompt.global::<Theme>().set_dark(dark);
+        prompt
+            .global::<Theme>()
+            .set_font_family(font_family.clone());
+        if prompt.show().is_ok() {
+            #[cfg(windows)]
+            lightcal::platform::windows::apply_titlebar_dark_mode_by_title(
+                &prompt.get_window_title(),
+                dark,
+            );
+            return;
+        }
+    }
+    let Ok(prompt) = ThanksPrompt::new() else {
+        return;
+    };
+    let mut locale = LocaleCode::En;
+    with_active_controller(ui_weak, |c, _| locale = c.prefs.locale());
+    prompt.global::<Theme>().set_dark(dark);
+    prompt.global::<Theme>().set_font_family(font_family);
+    open_thanks_prompt(prompt, locale);
+}
+
+fn open_thanks_prompt(prompt: ThanksPrompt, locale: LocaleCode) {
+    populate_thanks_prompt(&prompt, locale);
+    let share_text = lightcal::i18n::thanks_text(locale).share_text;
+    prompt.on_star(|| {
+        open_browser_link(lightcal::updater::GITHUB_REPO_URL);
+    });
+    prompt.on_feedback(|| {
+        open_browser_link(lightcal::updater::FEEDBACK_URL);
+    });
+    prompt.on_reddit(|| {
+        open_browser_link(lightcal::updater::REDDIT_POST_URL);
+    });
+    prompt.on_share_telegram(move || {
+        let url = lightcal::updater::telegram_share_url(share_text);
+        open_browser_link(&url);
+    });
+    prompt.on_share_x(move || {
+        let url = lightcal::updater::x_share_url(share_text);
+        open_browser_link(&url);
+    });
+    let copy_gen = std::rc::Rc::new(std::cell::Cell::new(0u64));
+    let weak = prompt.as_weak();
+    prompt.on_copy_link(move || {
+        if lightcal::platform::windows::clipboard::copy_text(lightcal::updater::SHARE_URL).is_err()
+        {
+            return;
+        }
+        let next = copy_gen.get().wrapping_add(1);
+        copy_gen.set(next);
+        if let Some(p) = weak.upgrade() {
+            p.set_link_copied(true);
+        }
+        let gen = std::rc::Rc::clone(&copy_gen);
+        let weak_timer = weak.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+            if gen.get() == next {
+                if let Some(p) = weak_timer.upgrade() {
+                    p.set_link_copied(false);
+                }
+            }
+        });
+    });
+    prompt.on_sponsor(|| {
+        open_browser_link(lightcal::updater::SPONSOR_URL);
+    });
+    prompt.on_dismiss(|| {
+        close_thanks_prompt();
+    });
+    prompt.window().on_close_requested(|| {
+        close_thanks_prompt();
+        slint::CloseRequestResponse::HideWindow
+    });
+    let _ = prompt.show();
+    #[cfg(windows)]
+    lightcal::platform::windows::apply_titlebar_dark_mode_by_title(
+        &prompt.get_window_title(),
+        prompt.global::<Theme>().get_dark(),
+    );
+    THANKS_PROMPT.with(|slot| *slot.borrow_mut() = Some(prompt));
+}
+
+impl AppController {
+    pub(crate) fn maybe_trigger_thanks_on(&self, today: calendar_core::LocalDate) -> bool {
+        if self.settings_open || QUITTING.with(std::cell::Cell::get) {
+            return false;
+        }
+        self.thanks_store
+            .as_ref()
+            .is_some_and(|store| store.record_open_and_should_show(today))
+    }
+}
+
 #[cfg(any(not(target_os = "macos"), test))]
 impl AppController {
     /// Quit asks first when the last local event write failed and is still unsaved.
@@ -3287,6 +3443,7 @@ fn quit_after_writes(ui_weak: &slint::Weak<AppWindow>, kind: QuitKind) {
     if QUITTING.with(std::cell::Cell::get) {
         return;
     }
+    close_thanks_prompt();
     let ctrl = active_controller();
     let writer = ctrl.as_ref().and_then(|c| c.borrow().local_writer.clone());
     let (Some(ctrl), Some(writer)) = (ctrl, writer.filter(|w| w.saving())) else {
@@ -4428,6 +4585,7 @@ fn main() {
         google_error: String::new(),
         microsoft_error: String::new(),
         ics_feed_errors: Default::default(),
+        thanks_store: (!use_synthetic).then(|| lightcal::thanks::ThanksStore::new(&local_dir)),
         agenda: Default::default(),
         last_refreshed: None,
         on_screen: popup_on_screen,
@@ -5304,6 +5462,7 @@ fn mac_event_rust(event: i32) {
             } else if event == macos::EVENT_CHECK_UPDATES {
                 request_update_check(weak);
             } else if event == macos::EVENT_QUIT {
+                close_thanks_prompt();
                 let _ = slint::quit_event_loop();
             } else {
                 with_active_controller(&weak, |c, w| match event {
@@ -5588,10 +5747,10 @@ mod tests {
 
     #[test]
     fn target_logical_size_matches_compact_and_settings_specs() {
-        assert_eq!(target_logical_size(false, 432.0), (352.0, 432.0));
-        assert_eq!(target_logical_size(false, 444.0), (352.0, 444.0));
-        assert_eq!(target_logical_size(true, 432.0), (448.0, 432.0));
-        assert_eq!(target_logical_size(true, 444.0), (448.0, 444.0));
+        assert_eq!(target_logical_size(false, 456.0), (376.0, 456.0));
+        assert_eq!(target_logical_size(false, 468.0), (376.0, 468.0));
+        assert_eq!(target_logical_size(true, 456.0), (476.0, 456.0));
+        assert_eq!(target_logical_size(true, 468.0), (476.0, 468.0));
     }
 
     #[test]
@@ -5603,7 +5762,7 @@ mod tests {
             height: 1032,
         };
         for settings in [false, true] {
-            let (lw, lh) = target_logical_size(settings, 444.0);
+            let (lw, lh) = target_logical_size(settings, 468.0);
             let pw = (lw as i32) + 16;
             let ph = (lh as i32) + 44;
             let (x, y) = area.anchor_by_tray(lightcal::platform::TaskbarEdge::Bottom, pw, ph, 12);
@@ -5612,5 +5771,55 @@ mod tests {
             assert!(x + pw <= area.x + area.width - 8);
             assert!(y + ph <= area.y + area.height - 8);
         }
+    }
+
+    #[test]
+    fn apply_system_font_uses_ibm_plex_sans_and_preserves_cjk_fallbacks() {
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(lightcal::snapshot::HeadlessPlatform { window }))
+            .unwrap();
+        let ui = AppWindow::new().unwrap();
+        for locale in [
+            LocaleCode::En,
+            LocaleCode::Ru,
+            LocaleCode::Uk,
+            LocaleCode::De,
+            LocaleCode::Es,
+            LocaleCode::Fr,
+            LocaleCode::PtBr,
+        ] {
+            apply_system_font(&ui, locale);
+            assert_eq!(ui.global::<Theme>().get_font_family(), "IBM Plex Sans");
+        }
+        apply_system_font(&ui, LocaleCode::ZhHans);
+        let expected_zh = if cfg!(target_os = "macos") {
+            "PingFang SC"
+        } else if yahei_installed() {
+            "Microsoft YaHei UI"
+        } else {
+            "IBM Plex Sans"
+        };
+        assert_eq!(ui.global::<Theme>().get_font_family(), expected_zh);
+
+        apply_system_font(&ui, LocaleCode::Ja);
+        assert_eq!(
+            ui.global::<Theme>().get_font_family(),
+            if cfg!(target_os = "macos") {
+                "Hiragino Sans"
+            } else {
+                "IBM Plex Sans"
+            }
+        );
+
+        apply_system_font(&ui, LocaleCode::Ko);
+        assert_eq!(
+            ui.global::<Theme>().get_font_family(),
+            if cfg!(target_os = "macos") {
+                "Apple SD Gothic Neo"
+            } else {
+                "IBM Plex Sans"
+            }
+        );
     }
 }

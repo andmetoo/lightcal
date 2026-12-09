@@ -1,4 +1,4 @@
-// Settings (Calendar, Accounts, App) and About, 448 × 432 (448 × 444 with Larger dates).
+// Settings (Calendar, Accounts, App) and About, 476 × 456 (476 × 468 with Larger dates).
 // Spec boards: design/canvas/SettingsCalendar, SettingsAccounts, SettingsApp,
 // WinAbout, States and Languages. AppWindow forwards data and callbacks.
 //
@@ -256,6 +256,7 @@ component Segment inherits Rectangle {
     in property <bool> on;
     in property <bool> sliding: false;
     in property <string> label;
+    in property <bool> shade-mode: false;
     in property <length> fixed-width: 0px;
     in property <length> segment-height: 24px;
     in property <bool> has-preview: false;
@@ -268,12 +269,15 @@ component Segment inherits Rectangle {
     width: root.fixed-width > 0px ? root.fixed-width : max(28px, lay.preferred-width);
     height: root.segment-height;
     border-radius: 5px;
-    background: !root.sliding && root.on ? Theme.thumb : transparent;
-    border-width: !root.sliding && root.on ? 1px : 0px;
-    border-color: Theme.thumb-line;
-    drop-shadow-blur: !root.sliding && root.on ? 2px : 0px;
-    drop-shadow-offset-y: !root.sliding && root.on ? 1px : 0px;
-    drop-shadow-color: !root.sliding && root.on ? #00000018 : transparent;
+    background: root.shade-mode ? (root.on ? Theme.shade-chip : transparent)
+        : (!root.sliding && root.on ? Theme.thumb : transparent);
+    border-width: root.shade-mode ? (root.on ? 1.5px : 1px)
+        : (!root.sliding && root.on ? 1px : 0px);
+    border-color: root.shade-mode ? (root.on ? Theme.shade-chip-border : Theme.line)
+        : Theme.thumb-line;
+    drop-shadow-blur: !root.shade-mode && !root.sliding && root.on ? 2px : 0px;
+    drop-shadow-offset-y: !root.shade-mode && !root.sliding && root.on ? 1px : 0px;
+    drop-shadow-color: !root.shade-mode && !root.sliding && root.on ? #00000018 : transparent;
     animate background, border-color { duration: Motion.fade; easing: ease-out; }
     accessible-role: button;
     accessible-label: root.label;
@@ -316,7 +320,7 @@ component Segment inherits Rectangle {
 
 // Segmented track sized to its segments, with an optional sliding active thumb behind them.
 component Track inherits Rectangle {
-    in property <length> track-height: 28px;
+    in property <length> track-height: 30px;
     in property <bool> has-slider: false;
     in property <length> slider-x: 0px;
     in property <length> slider-width: 0px;
@@ -337,9 +341,9 @@ component Track inherits Rectangle {
 
     if root.has-slider && root.slider-width > 0px : Rectangle {
         x: root.slider-x;
-        y: 2px;
+        y: 3px;
         width: root.slider-width;
-        height: parent.height - 4px;
+        height: parent.height - 6px;
         border-radius: 5px;
         background: Theme.thumb;
         border-width: 1px;
@@ -351,7 +355,7 @@ component Track inherits Rectangle {
     }
 
     lay := HorizontalLayout {
-        padding: 2px;
+        padding: 3px;
         spacing: 2px;
         @children
     }
@@ -418,7 +422,7 @@ component Checkbox inherits Rectangle {
     }
 }
 
-// Inline message box in err/err-bg, or warn/warn-bg with `warn`.
+// Inline message box: neutral card surface + 3 px semantic left bar + high-contrast ink.
 component MessageBox inherits Rectangle {
     in property <string> text;
     in property <bool> warn: false;
@@ -428,22 +432,33 @@ component MessageBox inherits Rectangle {
 
     height: msg.preferred-height + 16px;
     border-radius: Theme.radius-control;
-    background: root.warn ? Theme.warn-bg : Theme.err-bg;
+    border-width: 1px;
+    border-color: Theme.card-line;
+    background: Theme.detail-bg;
 
+    Rectangle {
+        x: 6px;
+        y: 6px;
+        width: 3px;
+        height: parent.height - 12px;
+        border-radius: 1.5px;
+        background: root.warn ? Theme.warn : Theme.err;
+    }
     Glyph {
-        x: 10px;
+        x: 16px;
         y: 9px;
         name: "alert";
         size: 14px;
         color: root.warn ? Theme.warn : Theme.err;
     }
     msg := Text {
-        x: 32px;
+        x: 38px;
         y: 8px;
-        width: parent.width - 42px - (root.dismissible ? 24px : 0px);
+        width: parent.width - 48px - (root.dismissible ? 24px : 0px);
         text: root.text;
         font-size: Theme.type-caption;
-        color: root.warn ? Theme.warn : Theme.err;
+        font-weight: Theme.weight-medium;
+        color: Theme.ink;
         wrap: word-wrap;
     }
     if root.dismissible : Rectangle {
@@ -460,7 +475,7 @@ component MessageBox inherits Rectangle {
             y: 6px;
             name: "close";
             size: 12px;
-            color: root.warn ? Theme.warn : Theme.err;
+            color: Theme.ink2;
         }
         dismiss-touch := TouchArea {
             clicked => { root.dismissed(); }
@@ -610,73 +625,92 @@ component LocalCard inherits Rectangle {
             }
         }
 
-        // Amber: text, the kept file, and its actions.
-        if root.data.notice == 2 : Rectangle {
-            background: Theme.warn-bg;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 8px;
-                VerticalLayout {
-                    padding-top: 1px;
-                    alignment: start;
-                    Glyph { name: "warning"; size: 14px; color: Theme.warn; }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 3px;
-                    Text {
-                        text: root.data.text;
-                        font-size: Theme.type-caption;
-                        font-weight: Theme.weight-medium;
-                        color: Theme.warn;
-                        wrap: word-wrap;
+        // Amber: neutral card surface with 3 px amber left bar, text, kept file, and actions.
+        if root.data.notice == 2 : HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            Rectangle {
+                border-radius: Theme.radius-control;
+                border-width: 1px;
+                border-color: Theme.card-line;
+                background: Theme.detail-bg;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.warn;
                     }
-                    if root.data.file != "" : Text {
-                        text: root.data.file;
-                        font-family: "Cascadia Mono";
-                        font-size: Theme.type-small;
-                        color: Theme.warn;
-                        wrap: char-wrap;
-                    }
-                    if root.data.ok || root.data.folder || root.data.retry : HorizontalLayout {
-                        padding-top: 3px;
-                        spacing: 6px;
+                    VerticalLayout {
+                        padding-top: 1px;
                         alignment: start;
-                        if root.data.folder : SmallButton {
-                            label: root.data.folder-label;
-                            clicked => { root.show-folder(); }
+                        Glyph { name: "warning"; size: 14px; color: Theme.warn; }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text {
+                            text: root.data.text;
+                            font-size: Theme.type-caption;
+                            font-weight: Theme.weight-medium;
+                            color: Theme.ink;
+                            wrap: word-wrap;
                         }
-                        if root.data.retry : SmallButton {
-                            label: root.data.retry-label;
-                            clicked => { root.try-now(); }
+                        if root.data.file != "" : Text {
+                            text: root.data.file;
+                            font-family: "Cascadia Mono";
+                            font-size: Theme.type-small;
+                            color: Theme.ink2;
+                            wrap: word-wrap;
                         }
-                        if root.data.ok : SmallButton {
-                            label: root.data.ok-label;
-                            clicked => { root.ok(); }
+                        if root.data.ok || root.data.folder || root.data.retry : HorizontalLayout {
+                            padding-top: 3px;
+                            spacing: 6px;
+                            alignment: start;
+                            if root.data.folder : SmallButton {
+                                label: root.data.folder-label;
+                                clicked => { root.show-folder(); }
+                            }
+                            if root.data.retry : SmallButton {
+                                label: root.data.retry-label;
+                                clicked => { root.try-now(); }
+                            }
+                            if root.data.ok : SmallButton {
+                                label: root.data.ok-label;
+                                clicked => { root.ok(); }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Red box: heading, text, the kept file, Show in folder and Start over, or the
-        // Start over question.
+        // Red box: neutral card with 3 px error bar, heading, text, kept file, and actions.
         if root.data.notice == 3 : HorizontalLayout {
             padding-left: 8px;
             padding-right: 8px;
             padding-bottom: 8px;
             Rectangle {
                 border-radius: Theme.radius-control;
-                background: Theme.err-bg;
+                border-width: 1px;
+                border-color: Theme.card-line;
+                background: Theme.detail-bg;
                 HorizontalLayout {
-                    padding-left: 10px;
+                    padding-left: 8px;
                     padding-right: 10px;
                     padding-top: 8px;
                     padding-bottom: 8px;
                     spacing: 8px;
+                    Rectangle {
+                        width: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.err;
+                    }
                     VerticalLayout {
                         padding-top: 1px;
                         alignment: start;
@@ -689,7 +723,7 @@ component LocalCard inherits Rectangle {
                             text: root.data.head;
                             font-size: Theme.type-caption;
                             font-weight: Theme.weight-semibold;
-                            color: Theme.err;
+                            color: Theme.ink;
                             wrap: word-wrap;
                         }
                         Text {
@@ -703,7 +737,7 @@ component LocalCard inherits Rectangle {
                             font-family: "Cascadia Mono";
                             font-size: Theme.type-small;
                             color: Theme.ink;
-                            wrap: char-wrap;
+                            wrap: word-wrap;
                         }
                         if root.data.confirm || root.data.folder || root.data.start-over : HorizontalLayout {
                             padding-top: 4px;
@@ -908,13 +942,15 @@ component AccountCard inherits Rectangle {
                     width: 28px;
                     height: 28px;
                     border-radius: 14px;
-                    background: Theme.avatar;
+                    background: Theme.detail-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-line;
                     if root.macos && root.card.id == "windows" : Glyph {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         name: "calendar";
                         size: 16px;
-                        color: Theme.accent;
+                        color: Theme.ink;
                     }
                     if !root.macos || root.card.id != "windows" : Text {
                         width: parent.width;
@@ -922,7 +958,7 @@ component AccountCard inherits Rectangle {
                         text: root.card.initial;
                         font-size: Theme.type-caption;
                         font-weight: Theme.weight-semibold;
-                        color: Theme.accent;
+                        color: Theme.ink;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -964,37 +1000,52 @@ component AccountCard inherits Rectangle {
             }
         }
 
-        // Needs attention: amber strip with one action.
-        if root.card.notice-kind == 2 : Rectangle {
-            height: max(42px, notice-text.preferred-height + 16px);
-            background: Theme.warn-bg;
-            HorizontalLayout {
-                padding-left: 11px;
-                padding-right: 11px;
-                spacing: 10px;
-                Centered {
-                    Glyph {
-                        name: "warning";
-                        size: 14px;
-                        color: Theme.warn;
+        // Needs attention: neutral strip with 3 px amber left bar, icon, ink text, and one action.
+        if root.card.notice-kind == 2 : HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 6px;
+            Rectangle {
+                height: max(42px, notice-text.preferred-height + 16px);
+                border-radius: Theme.radius-control;
+                border-width: 1px;
+                border-color: Theme.card-line;
+                background: Theme.detail-bg;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.warn;
                     }
-                }
-                notice-text := Text {
-                    horizontal-stretch: 1;
-                    text: root.card.notice;
-                    font-size: Theme.type-caption;
-                    font-weight: Theme.weight-medium;
-                    color: Theme.warn;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
-                }
-                if root.card.action-label != "" : Centered {
-                    ActButton {
-                        kind: "primary";
-                        button-height: 26px;
-                        label: root.card.action-label;
-                        enabled: root.enabled;
-                        clicked => { root.action(root.card.id); }
+                    Centered {
+                        Glyph {
+                            name: "warning";
+                            size: 14px;
+                            color: Theme.warn;
+                        }
+                    }
+                    notice-text := Text {
+                        horizontal-stretch: 1;
+                        text: root.card.notice;
+                        font-size: Theme.type-caption;
+                        font-weight: Theme.weight-medium;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if root.card.action-label != "" : Centered {
+                        ActButton {
+                            kind: "primary";
+                            button-height: 26px;
+                            label: root.card.action-label;
+                            enabled: root.enabled;
+                            clicked => { root.action(root.card.id); }
+                        }
                     }
                 }
             }
@@ -1081,14 +1132,17 @@ component AccountCard inherits Rectangle {
             }
         }
 
-        if root.card.sources.length == 0 && root.card.empty-text != "" : Text {
+        if root.card.sources.length == 0 && root.card.empty-text != "" : HorizontalLayout {
             height: 30px;
-            x: 16px;
-            text: root.card.empty-text;
-            font-size: Theme.type-caption;
-            color: Theme.ink2;
-            vertical-alignment: center;
-            overflow: elide;
+            padding-left: 16px;
+            padding-right: 16px;
+            Text {
+                text: root.card.empty-text;
+                font-size: Theme.type-caption;
+                color: Theme.ink2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
     }
 
@@ -1234,19 +1288,41 @@ component UpdatesRow inherits Row {
                 size: 12px;
             }
         }
-        if root.update-kind == 3 : Centered {
-            Rectangle {
-                width: 8px;
-                height: 8px;
-                border-radius: 4px;
-                background: Theme.accent;
-            }
-        }
-        Text {
+        if root.update-kind != 3 : Text {
             text: root.update-short;
             font-size: Theme.type-caption;
-            color: root.update-kind == 3 ? Theme.accent : Theme.ink2;
+            color: Theme.ink2;
             vertical-alignment: center;
+        }
+        if root.update-kind == 3 : Centered {
+            Rectangle {
+                height: 24px;
+                width: upd-chip-row.preferred-width;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.card-line;
+                background: Theme.card;
+                upd-chip-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 9px;
+                    spacing: 6px;
+                    Centered {
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+                    Text {
+                        text: root.update-short;
+                        font-size: Theme.type-small;
+                        font-weight: Theme.weight-semibold;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                }
+            }
         }
     }
     Rectangle { width: 5px; }
@@ -1413,8 +1489,8 @@ export component SettingsView inherits Rectangle {
     property <bool> recording: false;
     property <bool> signing-in: root.connection-busy && !root.ics-dialog-open;
 
-    width: 448px;
-    height: 432px;
+    width: 476px;
+    height: 456px;
     border-radius: Theme.radius-window;
     border-width: 1px;
     border-color: Theme.card-line;
@@ -1441,7 +1517,7 @@ export component SettingsView inherits Rectangle {
     Text {
         x: 36px;
         y: 0px;
-        width: 360px;
+        width: parent.width - 96px;
         height: 32px;
         text: root.about ? root.about-link-text : root.copy.window-title;
         font-size: Theme.type-caption;
@@ -1653,8 +1729,10 @@ export component SettingsView inherits Rectangle {
                     Row {
                         title: root.label-gray-weekdays-text;
                         Centered {
-                            Track {
+                            HorizontalLayout {
+                                spacing: 4px;
                                 for chip in root.gray-weekday-chips : Segment {
+                                    shade-mode: true;
                                     fixed-width: 28px;
                                     label: chip.label;
                                     on: chip.active;
@@ -2199,10 +2277,10 @@ export component SettingsView inherits Rectangle {
                                     }
                                 }
                                 keys-row := HorizontalLayout {
-                                    padding-left: 6px;
-                                    padding-right: 4px;
+                                    padding-left: !root.recording && root.shortcut-keys.length == 0 ? 10px : 6px;
+                                    padding-right: !root.recording && root.shortcut-keys.length == 0 ? 10px : 4px;
                                     spacing: 4px;
-                                    alignment: start;
+                                    alignment: !root.recording && root.shortcut-keys.length == 0 ? center : start;
                                     if root.recording : Text {
                                         text: root.copy.shortcut-recording;
                                         font-size: Theme.type-caption;
@@ -2210,9 +2288,11 @@ export component SettingsView inherits Rectangle {
                                         vertical-alignment: center;
                                     }
                                     if !root.recording && root.shortcut-keys.length == 0 : Text {
+                                        horizontal-stretch: 1;
                                         text: root.shortcut-unset-text;
                                         font-size: Theme.type-body;
                                         color: Theme.ink3;
+                                        horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
                                     if !root.recording : HorizontalLayout {
@@ -2307,7 +2387,7 @@ export component SettingsView inherits Rectangle {
                                 slider-width: !root.tray-icon-monochrome ? tray0.width : tray1.width;
                                 tray0 := Segment {
                                     sliding: true;
-                                    segment-height: 36px;
+                                    segment-height: 34px;
                                     has-preview: true;
                                     preview-mono: false;
                                     preview-day: root.live-day-text;
@@ -2319,7 +2399,7 @@ export component SettingsView inherits Rectangle {
                                 }
                                 tray1 := Segment {
                                     sliding: true;
-                                    segment-height: 36px;
+                                    segment-height: 34px;
                                     has-preview: true;
                                     preview-mono: true;
                                     preview-day: root.live-day-text;
@@ -2667,15 +2747,19 @@ export component SettingsView inherits Rectangle {
                         background: Theme.card-line;
                     }
                 }
-                // Delicate footer update trigger / live status / available update pill.
+                // Delicate footer update trigger / live status / neutral tactile update pill.
                 if root.copy.update-kind == 3 : Centered {
                     Rectangle {
-                        height: 22px;
+                        height: 24px;
                         width: upd-avail-row.preferred-width;
-                        border-radius: 11px;
+                        border-radius: 12px;
                         border-width: 1px;
-                        border-color: Theme.accent-border;
-                        background: upd-avail-touch.has-hover ? Theme.accent-border : Theme.accent-soft;
+                        border-color: Theme.control-line;
+                        background: upd-avail-touch.pressed ? Theme.press
+                            : (upd-avail-touch.has-hover ? Theme.hover : Theme.control);
+                        drop-shadow-blur: upd-avail-touch.pressed ? 0px : 2px;
+                        drop-shadow-offset-y: upd-avail-touch.pressed ? 0px : 1px;
+                        drop-shadow-color: Theme.card-shadow;
                         animate background { duration: Motion.quick; easing: ease-out; }
                         accessible-role: button;
                         accessible-label: root.copy.update-short;
@@ -2696,8 +2780,8 @@ export component SettingsView inherits Rectangle {
                             Text {
                                 text: root.copy.update-badge != "" ? root.copy.update-badge : root.copy.update-short;
                                 font-size: Theme.type-small;
-                                font-weight: Theme.weight-medium;
-                                color: Theme.accent;
+                                font-weight: Theme.weight-semibold;
+                                color: Theme.ink;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }

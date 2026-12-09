@@ -11,6 +11,7 @@ pub mod platform;
 pub mod preferences;
 pub mod secure_store;
 pub mod snapshot;
+pub mod thanks;
 pub mod updater;
 pub mod version;
 pub mod version_policy;

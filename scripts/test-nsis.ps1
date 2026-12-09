@@ -21,12 +21,15 @@ try {
     if ($process.ExitCode -ne 0) { throw "Isolated install failed: $($process.ExitCode)" }
     $exe = Join-Path $testRoot 'lightcal.exe'
     if (-not (Test-Path -LiteralPath $exe)) { throw 'Installer did not extract the application' }
+    $fontLicense = Join-Path $testRoot 'IBM-Plex-Sans-LICENSE.txt'
+    if (-not (Test-Path -LiteralPath $fontLicense)) { throw 'Installer did not extract IBM-Plex-Sans-LICENSE.txt' }
     $expectedHash = (Get-FileHash -LiteralPath 'target\release\lightcal.exe' -Algorithm SHA256).Hash
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedHash) { throw 'Installed payload differs from release' }
     $uninstaller = Join-Path $testRoot 'uninstall.exe'
     $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Isolated uninstall failed: $($process.ExitCode)" }
     if (Test-Path -LiteralPath $exe) { throw 'Uninstaller left the application executable' }
+    if (Test-Path -LiteralPath $fontLicense) { throw 'Uninstaller left IBM-Plex-Sans-LICENSE.txt' }
     if ([IO.File]::ReadAllText($sentinel) -ne 'preserve user-owned files') { throw 'Uninstaller modified an unrelated file' }
     Write-Output 'NSIS isolated installation, payload hash, uninstallation, and user-file preservation passed.'
     Write-Output 'No real registry, shortcuts, startup, credentials, or application profile were touched.'
