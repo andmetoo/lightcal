@@ -4047,15 +4047,15 @@ fn settings_footer_update_controls_check_open_about_and_fit_all_locales() {
         let mut c = ctrl.borrow_mut();
         c.update_state = lightcal::updater::UpdateCheckState::UpdateAvailable {
             current_version: env!("CARGO_PKG_VERSION").into(),
-            latest_version: "1.4.0".into(),
-            release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.4.0".into(),
+            latest_version: "1.5.0".into(),
+            release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.5.0".into(),
         };
         for locale in locales {
             c.prefs.set_locale(locale);
             c.sync_to_ui(&ui);
             window.request_redraw();
             window.draw_if_needed(|_| {});
-            assert_eq!(ui.get_settings_strings().update_badge, "v1.4.0");
+            assert_eq!(ui.get_settings_strings().update_badge, "v1.5.0");
             let about_label = ui.get_about_link_text().to_string();
             let sponsor_label = ui.get_settings_strings().sponsor_label.to_string();
             let update_label = ui.get_settings_strings().update_short.to_string();
@@ -4144,8 +4144,8 @@ fn calendar_settings_gear_paints_update_dot_when_update_is_available() {
 
     ctrl.update_state = lightcal::updater::UpdateCheckState::UpdateAvailable {
         current_version: env!("CARGO_PKG_VERSION").into(),
-        latest_version: "1.4.0".into(),
-        release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.4.0".into(),
+        latest_version: "1.5.0".into(),
+        release_url: "https://github.com/andmetoo/lightcal/releases/tag/v1.5.0".into(),
     };
     ctrl.sync_to_ui(&ui);
     assert!(ui.get_update_is_available());
