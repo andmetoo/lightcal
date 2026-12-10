@@ -4,19 +4,19 @@ Platform update (2026-11-09): [ADR 0019](decisions/0019-macos-support.md) adds m
 
 ## Promise
 
-Lightcal gives Windows users an immediately available, readable month calendar from the tray or a pinned taskbar application, with minimal background resource use.
+Lightcal gives Windows and macOS users an immediately available, readable month calendar from the Windows tray/taskbar or macOS menu bar/Dock, with minimal background resource use.
 
 ## Approved choices
 
-- Windows first; Rust implementation; no web container.
-- One compact calendar, opened from the tray or pinned taskbar app; a separate settings layout. The owner removed the expanded agenda view on October 30, 2026; see [ADR 0004](decisions/0004-compact-view-and-account-settings.md).
+- Windows (x64) and macOS 14+ (Intel and Apple Silicon); Rust + Slint implementation; no web container.
+- One compact calendar, opened from the tray/taskbar on Windows or menu bar/Dock on macOS; a separate settings layout. The owner removed the expanded agenda view on October 30, 2026; see [ADR 0004](decisions/0004-compact-view-and-account-settings.md).
 - Taskbar means a normal user-pinned application icon. It does not mean replacing the system clock or embedding a custom toolbar in Explorer.
 - GPL-3.0. This repository uses the precise identifier `GPL-3.0-only`.
-- Windows only; see [ADR 0011](decisions/0011-windows-only-design-refresh.md).
+- Cross-platform scope follows [ADR 0019](decisions/0019-macos-support.md) (which superseded the earlier Windows-only restriction in [ADR 0011](decisions/0011-windows-only-design-refresh.md)): macOS supports EventKit and direct read-only Outlook/Google connections with Keychain storage, and intentionally omits `On this PC` local events and private ICS links.
 - All documentation is in English. Changes are reviewed through PRs; protected branches require owner approval.
-- The owner's design canvas is the design tool. Its board sources and review evidence are mirrored in `design/`; see [the design notes](../design/README.md).
-- Slint is accepted. The additional owner-required features and acceptance criteria are tracked in [Required features](features.md), including Windows calendar selection, event dots, startup, shortcut, update checking, and About links.
-- Connected calendars stay read-only. Users can create, edit and delete their own single-day events in the **On this PC** calendar, stored only on this PC; see [ADR 0017](decisions/0017-local-events.md).
+- Current UI design tokens and layout metrics live in `crates/lightcal/ui/theme.slint` and `crates/lightcal/ui/app.slint`; earlier design canvas boards are retained in `design/` for history (see [the design notes](../design/README.md)).
+- Slint is accepted. The additional owner-required features and acceptance criteria are tracked in [Required features](features.md), including calendar selection, event dots, startup, shortcut, signed updates, decorations, and About links.
+- Connected calendars stay read-only. On Windows, users can create, edit and delete their own single-day events in the **On this PC** calendar, stored only on this PC; see [ADR 0017](decisions/0017-local-events.md).
 
 ## Proposed first release
 
@@ -28,7 +28,7 @@ Ship English (`en`) as the default regardless of the OS language, with optional 
 
 ## Tray and taskbar entry points
 
-Both entry points open the same compact calendar: 352 by 432 logical pixels, or 352 by 444 with the Larger date size ([ADR 0012](decisions/0012-date-size.md)). Settings use a 448 by 360 layout. Removing the expanded agenda does not remove the normal taskbar button.
+Both entry points open the same compact calendar: 376 by 456 logical pixels, or 376 by 468 with the Larger date size ([ADR 0012](decisions/0012-date-size.md), updated in the v1.4.0 readability refresh). Settings match the calendar height at 476 by 456 (or 476 by 468 with Larger dates). Removing the expanded agenda does not remove the normal taskbar button.
 
 - Tray clicks and the global shortcut show the calendar, or hide it when the calendar is already open. The taskbar button minimizes and restores the existing native window.
 - Escape, Close and the − button after Settings in the calendar header hide the window; its taskbar button returns when the calendar is shown again, and a pinned Lightcal button forwards activation to the running instance. Focus loss does not hide or destroy the window, including when Explorer opens the taskbar context menu.
@@ -47,5 +47,6 @@ Remote calendar event editing, multi-day or recurring local events, reminders, `
 
 ## Current status
 
-- The [November 1 design refresh](decisions/0011-windows-only-design-refresh.md), [date size options](decisions/0012-date-size.md), [koi pond](decisions/0013-koi-pond.md), [ten languages](decisions/0014-ten-languages.md), [hover follow](decisions/0015-calendar-hover-follow.md), [calendar motion](decisions/0016-calendar-motion.md), and [local events](decisions/0017-local-events.md) are implemented in Slint, the tray renderer, and the icons.
-- Confirm any expansion beyond the approved providers or Windows x64 support with the owner before implementation.
+- The [November 1 design refresh](decisions/0011-windows-only-design-refresh.md), [date size options](decisions/0012-date-size.md), [koi pond](decisions/0013-koi-pond.md), [ten languages](decisions/0014-ten-languages.md), [hover follow](decisions/0015-calendar-hover-follow.md), [calendar motion](decisions/0016-calendar-motion.md), [local events](decisions/0017-local-events.md), [macOS support](decisions/0019-macos-support.md), [seasonal winter garland](decisions/0020-winter-garland.md), and the v1.4.0 readability refresh (`IBM Plex Sans`, `376 × 456` / `476 × 456`, one-time thank-you prompt) are implemented.
+- [ADR 0018](decisions/0018-multiple-accounts.md) (multiple accounts per provider) is approved but not yet implemented.
+- Confirm any expansion beyond the approved providers or Windows x64 / macOS 14+ support with the owner before implementation.

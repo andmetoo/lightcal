@@ -1,41 +1,59 @@
 # Documentation
 
-Documentation baseline: October 29, 2026; updated for the public repository on November 1, 2026. The application is implemented; the current version is 1.4.0 (1.0.4 was skipped, so 1.0.3 is followed directly by 1.0.5).
+Current application version is defined in [`Cargo.toml`](../Cargo.toml) and release notes live in [`CHANGELOG.md`](../CHANGELOG.md).
+
+## Current specifications (source of truth)
 
 | Document | Purpose |
 | --- | --- |
-| [Seasonal winter garland](decisions/0020-winter-garland.md) | Mutually exclusive Decoration selector (Off / Koi / Snow), Dec 1 – Mar 1 seasonal visibility, top-edge and inter-row retro twinkle in Morse, snowfall, snowdrifts, and zero idle CPU gating |
-| [macOS support](decisions/0019-macos-support.md) | Owner-approved macOS port, EventKit and direct Outlook/Google calendars, menu bar text, and integration gate |
-| [macOS builds and releases](macos.md) | Universal bundle, tag workflow, signing, notarization, and remaining acceptance checks |
-| [Several accounts per provider](decisions/0018-multiple-accounts.md) | Up to five Google and five Microsoft accounts, account-scoped calendar IDs and credential migration |
-| [Local events](decisions/0017-local-events.md) | Events created in Lightcal and stored only on this PC as plain JSON; the "On this PC" calendar |
-| [Calendar motion](decisions/0016-calendar-motion.md) | Copy, agenda and month-change transitions; Today underline; Settings unchanged |
-| [Calendar hover follow](decisions/0015-calendar-hover-follow.md) | One highlight springs after the pointer across the day grid; stronger selected fill |
-| [Ten languages](decisions/0014-ten-languages.md) | German, French, Brazilian Portuguese, Ukrainian, Simplified Chinese and Korean; two-column language menu |
-| [Translation review](translation-review.md) | Editorial pass on all interface copy: human wording and Apple writing guidelines, with recommended replacements |
-| [Koi pond](decisions/0013-koi-pond.md) | Optional koi swimming behind the calendar grid, off by default |
-| [Date size setting](decisions/0012-date-size.md) | Standard, Large and Larger day numbers; the 352 × 444 popup for Larger |
-| [Windows-only design refresh](decisions/0011-windows-only-design-refresh.md) | November 1 redesign, new icons, event details, design canvas, macOS dropped |
-| [Gray + Teal palette](../design/palettes/README.md) | Owner-selected neutral surfaces, Teal actions, and removal of violet |
-| [Calendar status icon](decisions/0010-windows-calendar-tray-icon.md) | Calendar-page tray icon and native raster checks; artwork superseded by ADR 0011 |
-| [Windows date numerals](decisions/0009-windows-date-numerals.md) | Historical numeral-only experiment, superseded by ADR 0010 |
-| [Google Calendar and platform design](decisions/0008-google-calendar-and-platform-design.md) | Read-only Google scope; its design is superseded by ADR 0011 |
+| [Required features](features.md) | Active product behavior, settings, providers, decorations, updates, and local events |
+| [Architecture](architecture.md) | Workspace boundaries, module map, lifecycle, localization, and platform adapters |
+| [Product](product.md) | Scope, approved choices, platform split, and window behavior |
+| [macOS builds and releases](macos.md) | Universal bundle, tag workflow, signing, notarization, Sparkle, and desktop acceptance |
 | [Windows installer](windows-installer.md) | NSIS setup, signing, CI, and isolated installer tests |
-| [NSIS distribution decision](decisions/0006-nsis-windows-distribution.md) | Owner-approved Windows installer replacing the retired package channel |
-| [Release signing decision](decisions/0007-draft-release-signing.md) | Cloud build, local signing for any release status, and explicit publication |
-| [Taskbar presence decision](decisions/0005-taskbar-calendar-presence.md) | Persistent taskbar activation and calendar thumbnails |
-| [Compact view and account settings decision](decisions/0004-compact-view-and-account-settings.md) | Compact-only calendar and verified account controls |
-| [Product](product.md) | Scope, approved choices, and window behavior |
-| [Required features](features.md) | Owner-required settings, Windows calendars, event dots, updates, and About |
+| [Provider and update setup](provider-setup.md) | Microsoft/Google OAuth registration, `.env` config, ICS, and SimplySign certificate setup |
+| [Validation](validation.md) | Resource targets, functional matrix, and regression check notes |
+| [Open-source readiness](open-source.md) | Repository settings, licensing, attribution, and release gates |
 | [Changelog](../CHANGELOG.md) | Release notes and changes per version since 1.4.0 |
-| [Direct providers and updates decision](decisions/0002-direct-calendars-and-updates.md) | Owner-approved Microsoft Graph, private ICS, and signed automatic installation |
-| [Provider and update setup](provider-setup.md) | Microsoft registration, root local configuration, ICS, and SimplySign certificate setup |
-| [UI framework decision](decisions/0001-ui-framework.md) | Accepted Slint choice, alternatives, evidence, and validation gate |
-| [Architecture](architecture.md) | Rust boundaries and platform integration |
-| [Roadmap](roadmap.md) | Ordered milestones and acceptance criteria |
-| [Validation](validation.md) | Performance targets and functional checks |
-| [Implementation audit](implementation-audit-2026-10-30.md) | October 30 review, fixes, observed Windows provider result, and remaining release gates |
-| [Open-source readiness](open-source.md) | Contribution, repository settings, licensing, and release gates |
-| [Calendar design](../design/README.md) | Design canvas pages, mirrored sources, archived Penpot file |
 
-Decision records, the roadmap, and the validation targets keep their original planning wording. Treat their numbers as proposed targets unless a document marks them as measured. The Cargo workspace (`crates/calendar-core` and `crates/lightcal`), design sources (`design/`), and `just` + `bun` release/signing scripts (`justfile`, `scripts/release.ts`) are implemented.
+## Approved / pending backlog
+
+| Document | Status |
+| --- | --- |
+| [Several accounts per provider](decisions/0018-multiple-accounts.md) | **Approved, not implemented yet.** Current builds still connect one Google and one Microsoft account (`credentials.dpapi`). |
+| [Translation review](translation-review.md) | **Partially applied.** Editorial pass on interface copy; several English and localized replacements remain open. |
+
+## Active decision records
+
+| Document | Scope |
+| --- | --- |
+| [ADR 0020: Seasonal winter garland](decisions/0020-winter-garland.md) | Mutually exclusive Decoration selector (`Off` / `Koi` / seasonal `Snow` Dec 1 – Mar 1), Morse twinkle, snowfall, snowdrifts, zero idle CPU |
+| [ADR 0019: macOS support](decisions/0019-macos-support.md) | macOS 14+ support (Intel + Apple Silicon), EventKit + direct Outlook/Google, Keychain, menu bar text, daily update check default |
+| [ADR 0017: Local events](decisions/0017-local-events.md) | Single-day events stored on this PC in `local-events.json` (`On this PC` calendar, Windows-only) |
+| [ADR 0016: Calendar motion](decisions/0016-calendar-motion.md) | Copy, agenda, and month-change transitions (Settings slide motion and solid coral Today tile updated in v1.3.2/v1.4.0) |
+| [ADR 0015: Calendar hover follow](decisions/0015-calendar-hover-follow.md) | Critically damped spring hover highlight across the day grid |
+| [ADR 0014: Ten languages](decisions/0014-ten-languages.md) | Ten bundled UI locales and two-column language menu |
+| [ADR 0013: Koi pond](decisions/0013-koi-pond.md) | Optional koi background decoration and visibility/occlusion gating (merged into Decoration selector in ADR 0020) |
+| [ADR 0012: Date size setting](decisions/0012-date-size.md) | Standard, Large, and Larger day numerals (expanded to `376 × 456` / `376 × 468` in v1.4.0 refresh) |
+| [ADR 0011: Design refresh](decisions/0011-windows-only-design-refresh.md) | November 1 redesign, icons, event details; Windows-only restriction superseded by ADR 0019; typography/tokens updated in v1.4.0 (`theme.slint`) |
+| [ADR 0010: Calendar status icon](decisions/0010-windows-calendar-tray-icon.md) | Windows tray icon sizing and native raster rules (artwork superseded by ADR 0011) |
+| [ADR 0008: Google Calendar and platform design](decisions/0008-google-calendar-and-platform-design.md) | Read-only Google Calendar OAuth scope (visual design superseded by ADR 0011) |
+| [ADR 0007: Release signing](decisions/0007-draft-release-signing.md) | Cloud build, local Windows signing, and explicit publication |
+| [ADR 0006: NSIS distribution](decisions/0006-nsis-windows-distribution.md) | Per-user NSIS Windows installer replacing MSIX |
+| [ADR 0005: Taskbar presence](decisions/0005-taskbar-calendar-presence.md) | Persistent Windows taskbar activation and DWM thumbnails |
+| [ADR 0004: Compact view and account settings](decisions/0004-compact-view-and-account-settings.md) | Single compact calendar view and verified account controls |
+| [ADR 0002: Direct providers and updates](decisions/0002-direct-calendars-and-updates.md) | Microsoft Graph, private ICS, and signed automatic update installation |
+| [ADR 0001: UI framework](decisions/0001-ui-framework.md) | Accepted Rust + Slint without a web container |
+
+## Historical archive (do not use as current spec)
+
+| Document | Notes |
+| --- | --- |
+| [Original roadmap](archive/roadmap.md) | October 2026 planning milestones; retained for traceability |
+| [Implementation audit (2026-10-30)](archive/implementation-audit-2026-10-30.md) | Pre-0.3.0 prototype review and fixes |
+| [ADR 0009: Windows date numerals](archive/0009-windows-date-numerals.md) | Superseded by ADR 0010 |
+| [ADR 0003: MSIX Store channel](archive/0003-msix-store-channel.md) | Superseded by ADR 0006 |
+| [Design canvas notes](../design/README.md) | Early November canvas boards (`352 × 432`, Segoe UI) prior to the v1.3.2/v1.4.0 tactile refresh; current tokens live in `crates/lightcal/ui/theme.slint` |
+| [Gray + Teal palette history](../design/palettes/README.md) | October 31 Radix Gray/Teal migration record; superseded by warm matte paper tokens in `crates/lightcal/ui/theme.slint` |
+
+Decision records and archived planning documents retain their original wording for traceability. Treat performance numbers as proposed targets unless explicitly marked as measured.

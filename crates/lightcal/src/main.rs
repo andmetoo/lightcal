@@ -4354,8 +4354,30 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(1);
+        let filter = args
+            .iter()
+            .find_map(|a| a.strip_prefix("--filter="))
+            .or_else(|| {
+                args.iter()
+                    .position(|a| a == "--filter")
+                    .and_then(|i| args.get(i + 1))
+                    .filter(|a| !a.starts_with('-'))
+                    .map(String::as_str)
+            });
         lightcal::snapshot::set_snapshot_scale(scale);
+        lightcal::snapshot::set_snapshot_filter(filter);
         render_snapshots_to_dir(out_dir).expect("Failed to render UI snapshots");
+        let rendered = lightcal::snapshot::snapshot_rendered_count();
+        if let Some(pattern) = filter.map(str::trim).filter(|value| !value.is_empty()) {
+            if rendered == 0 {
+                eprintln!("No snapshots matched --filter '{pattern}'.");
+                std::process::exit(1);
+            }
+            println!(
+                "Rendered {rendered} snapshot(s) matching '{pattern}' into {}",
+                out_dir.display()
+            );
+        }
         return;
     }
 

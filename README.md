@@ -66,8 +66,8 @@ just installer        # macOS DMG in target/macos; Windows NSIS setup in target/
 
 Headless renders need no display and make no network requests:
 
-```powershell
-cargo run -p lightcal --locked -- --render-snapshots target/snapshots
+```sh
+cargo run -p lightcal --locked -- --render-snapshots target/snapshots --scale 2
 ```
 
 Copy [.env.example](.env.example) to the ignored `.env` for the public client ids and the update certificate pin. Signing and publishing are described in [Windows installer](docs/windows-installer.md) and [provider setup](docs/provider-setup.md). The README banner is drawn by `bun scripts/render-banner.ts`.

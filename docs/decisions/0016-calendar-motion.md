@@ -1,6 +1,7 @@
 # ADR 0016: Calendar motion and the Today underline
 
 Date: 2026-11-03. Status: accepted by the owner in chat.
+Update (v1.3.2 / v1.4.0): Settings now uses `Motion.slide` for tabs and segmented controls (`crates/lightcal/ui/theme.slint`) plus opacity crossfade on macOS ([ADR 0019](0019-macos-support.md)); selected Today now uses a solid coral tile (`#C82E36`) and unselected Today uses a 1.5 px coral ring instead of the 16 × 2 px underline below.
 
 ## Context
 

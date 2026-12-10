@@ -8,7 +8,9 @@ use lightcal::platform::ProviderSnapshot;
 use lightcal::preferences::{
     DateSize, LocaleCode, Preferences, PreferencesStore, ThemePreference, TrayIconMode,
 };
-use lightcal::snapshot::{write_rgba_png, HeadlessPlatform};
+use lightcal::snapshot::{
+    record_snapshot_rendered, snapshot_matches_filter, write_rgba_png, HeadlessPlatform,
+};
 use lightcal::updater::UpdateCheckState;
 use slint::ComponentHandle;
 use slint::Model;
@@ -139,12 +141,15 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         (22, 1),
         true,
     );
-    write_rgba_png(
-        &out_dir.join("10-icon-colored-weekday-64.png"),
-        64,
-        64,
-        &icon_colored_wk,
-    )?;
+    let write_icon = |name: &str, rgba: &[u8]| -> std::io::Result<()> {
+        let path = out_dir.join(name);
+        if snapshot_matches_filter(&path) {
+            write_rgba_png(&path, 64, 64, rgba)?;
+            record_snapshot_rendered();
+        }
+        Ok(())
+    };
+    write_icon("10-icon-colored-weekday-64.png", &icon_colored_wk)?;
 
     let icon_mono_dark = render_squircle_icon_rgba_64(
         TrayIconMode::WeekdayAndDate,
@@ -154,12 +159,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         (22, 1),
         true,
     );
-    write_rgba_png(
-        &out_dir.join("11-icon-mono-weekday-dark-64.png"),
-        64,
-        64,
-        &icon_mono_dark,
-    )?;
+    write_icon("11-icon-mono-weekday-dark-64.png", &icon_mono_dark)?;
 
     let icon_mono_light = render_squircle_icon_rgba_64(
         TrayIconMode::WeekdayAndDate,
@@ -169,12 +169,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         (22, 1),
         false,
     );
-    write_rgba_png(
-        &out_dir.join("12-icon-mono-weekday-light-64.png"),
-        64,
-        64,
-        &icon_mono_light,
-    )?;
+    write_icon("12-icon-mono-weekday-light-64.png", &icon_mono_light)?;
 
     let icon_colored_time = render_squircle_icon_rgba_64(
         TrayIconMode::TimeAndDate,
@@ -184,12 +179,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         (22, 1),
         true,
     );
-    write_rgba_png(
-        &out_dir.join("13-icon-colored-time-64.png"),
-        64,
-        64,
-        &icon_colored_time,
-    )?;
+    write_icon("13-icon-colored-time-64.png", &icon_colored_time)?;
 
     // November 2026 events matching Penpot NOVEMBER_2026
     let nov = |day: u8| LocalDate::new(2026, 11, day).unwrap();

@@ -24,7 +24,7 @@ bun scripts/package-macos.ts
 ```
 
 Run `just installer` to build the universal app plus a local unsigned disk image
-at `target/macos/lightcal-1.4.0-macos-universal.dmg` and its SHA-256 file. This uses
+at `target/macos/lightcal-<version>-macos-universal.dmg` and its SHA-256 file. This uses
 Apple's native packaging tools and does not require PowerShell or NSIS. The image
 contains `Lightcal.app` and an Applications link for drag-and-drop installation,
 laid out in a designed Finder window: a 640 × 400 background
@@ -66,9 +66,9 @@ provider diagnostics remain available internally; unknown diagnostics use a
 localized fallback rather than English text. HTTP status codes are retained.
 Open-at-login failures use localized macOS Login Items guidance. Both native
 calendar headings follow the app language, and Settings uses the compact neutral
-close control, draggable caption bar, native San Francisco typography, native
-modifier keycaps (`⌃`, `⌥`, `⇧`, `⌘`), and segmented menu bar weekday controls
-on macOS. Monochrome menu bar icons use a native template image so AppKit adapts
+close control, draggable caption bar, bundled IBM Plex Sans typography (with native
+CJK system fallbacks), native modifier keycaps (`⌃`, `⌥`, `⇧`, `⌘`), and segmented
+menu bar weekday controls on macOS. Monochrome menu bar icons use a native template image so AppKit adapts
 to wallpaper vibrancy and Dark Mode; live system appearance changes update the
 window and its native `NSAppearance` immediately. Running and bundled icons
 follow Apple's macOS icon grid (`~824/1024` squircle with darker coral top band).

@@ -3,13 +3,41 @@ set windows-shell := ["pwsh.exe", "-NoLogo", "-NoProfile", "-Command"]
 default:
     @just --list
 
-# Linux gate: docs, script tests, format, Clippy, tests
-check:
+# Quality gate: docs, notices, script tests, format, Clippy, tests (includes native-smoke on macOS)
+check: _check-common _check-rust
+
+_check-common:
     bun scripts/check-docs.ts
     bun test scripts
     cargo fmt --all -- --check
+
+[macos]
+_check-rust:
+    cargo clippy --workspace --all-targets --features native-smoke --locked -- -D warnings
+    cargo test --workspace --features native-smoke --locked
+
+[linux]
+[windows]
+_check-rust:
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
+
+# Render headless UI snapshots at 2x scale; optional substring filter
+[positional-arguments]
+[script("bun")]
+[extension(".ts")]
+snapshots dir="target/snapshots" filter="":
+    const [dir, filter] = process.argv.slice(2);
+    const args = ["run", "-p", "lightcal", "--locked", "--", "--render-snapshots", dir, "--scale", "2"];
+    if (filter) args.push("--filter", filter);
+    const { exitCode } = Bun.spawnSync(["cargo", ...args], { stdio: ["inherit", "inherit", "inherit"] });
+    process.exit(exitCode ?? 1);
+
+# Nonvisual macOS AppKit/Slint lifecycle smoke check
+[macos]
+smoke-macos:
+    cargo build -p lightcal --locked --features native-smoke
+    bun scripts/smoke-macos.ts
 
 # Recipes with pass-through arguments run as Bun scripts, so each argument
 # reaches the command unchanged (no shell splitting or evaluation).

@@ -1,5 +1,7 @@
 # Lightcal Gray + Teal
 
+> **Historical palette record (October 31, 2026).** This file records the initial Radix Gray + Teal migration that removed violet/indigo. Active UI tokens (warm matte paper `#FAF9F5` / `#191917`, `#096E62` primary teal, high-contrast ink selected-day pills, and deepened `#C82E36` selected Today) now live in [`crates/lightcal/ui/theme.slint`](../../crates/lightcal/ui/theme.slint).
+
 Owner decision, October 31, 2026: remove violet/indigo from all active interface
 themes and design specimens. The selected palette uses strictly neutral Gray
 surfaces with restrained Teal functional accents. Coral retains the application

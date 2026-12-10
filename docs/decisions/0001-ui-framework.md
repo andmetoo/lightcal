@@ -4,7 +4,7 @@ Date: 2026-10-29
 
 Status: **Accepted by the owner on 2026-10-29: Slint selected.** Platform integration and performance validation remain required before full UI implementation. No framework benchmark has been run.
 
-Note (2026-11-01): Lightcal targets Windows only; see [ADR 0011](0011-windows-only-design-refresh.md).
+Note (2026-11-09): Lightcal targets Windows and macOS 14+ (Intel and Apple Silicon); see [ADR 0019](0019-macos-support.md), which superseded the earlier Windows-only restriction in [ADR 0011](0011-windows-only-design-refresh.md).
 
 ## Requirements
 
@@ -40,7 +40,7 @@ If tray integration or accessibility blocks the prototype, or resource targets f
 
 ## Prototype platform results
 
-Review note (2026-10-30): the statements below describe implemented paths and earlier prototype observations. They do not establish that the complete validation gate passed. The [implementation audit](../implementation-audit-2026-10-30.md) records the current evidence and open gates; resource measurements and full shell/accessibility checks remain outstanding.
+Review note (2026-10-30): the statements below describe implemented paths and earlier prototype observations. They do not establish that the complete validation gate passed. The [implementation audit](../archive/implementation-audit-2026-10-30.md) records the current evidence and open gates; resource measurements and full shell/accessibility checks remain outstanding.
 
 Validated on Windows 11 (October 2026):
 

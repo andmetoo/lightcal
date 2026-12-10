@@ -26,7 +26,7 @@ Use original icons and layouts. Record third-party fonts, icons, snippets, and d
 
 ### Third-party notices and bundled assets
 
-The complete, current list of third-party material (the NSIS runtime, Radix Colors, and the Cargo dependencies) is in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Segoe UI is read from Windows at runtime and never redistributed. Regenerate the crate table from `Cargo.lock` before each binary release; no automated license check runs in CI yet.
+The complete, current list of third-party material (Cargo dependencies, bundled **IBM Plex Sans** under SIL OFL 1.1, the NSIS runtime on Windows, Sparkle 2 on macOS, and Radix Colors provenance) is in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Segoe UI is read from Windows at runtime for the tray date icon and is never redistributed. `bun scripts/check-docs.ts` verifies that the direct Cargo dependency versions in `THIRD_PARTY_NOTICES.md` match `Cargo.lock`.
 
 Commit `Cargo.lock` for reproducible application dependencies. Pin the Rust toolchain at implementation setup and pin CI actions to reviewed commit SHAs. Add dependency advisories/license checks when dependencies exist; do not claim a clean audit for an empty manifest set.
 
@@ -39,4 +39,4 @@ Commit `Cargo.lock` for reproducible application dependencies. Pin the Rust tool
 5. Publish a privacy statement matching actual behavior: manual update checks contact GitHub; About links open GitHub/koona.app in the browser on user action; read-only calendar access uses the Windows provider, Microsoft Graph, Google Calendar, or a private ICS URL the user adds; events the user creates are stored only on this PC as plain JSON ([ADR 0017](decisions/0017-local-events.md)). No telemetry is planned. Document exactly which permissions and connection metadata are involved.
 6. Build from a reviewed source revision, test on a clean machine, attach checksums and validation evidence, and obtain owner permission to publish.
 
-Automatic update installation, funding infrastructure, and additional contributor bureaucracy are deferred until needed. Manual update checking is required scope.
+Signed automatic update installation ([ADR 0002](decisions/0002-direct-calendars-and-updates.md), [ADR 0019](decisions/0019-macos-support.md)) and GitHub Sponsors links (`FUNDING.yml`, README, About, tray menu) are implemented. Additional contributor bureaucracy remains out of scope until needed.

@@ -1,8 +1,8 @@
 # Implementation roadmap
 
-Platform update (2026-11-09): [ADR 0019](decisions/0019-macos-support.md) adds macOS 14+ support with EventKit and direct Outlook/Google calendars, Dock and menu bar entry points, and signed automatic updates. Windows-specific requirements below remain Windows-specific. See [macOS validation and release status](macos.md).
+Platform update (2026-11-09): [ADR 0019](../decisions/0019-macos-support.md) adds macOS 14+ support with EventKit and direct Outlook/Google calendars, Dock and menu bar entry points, and signed automatic updates. Windows-specific requirements below remain Windows-specific. See [macOS validation and release status](../macos.md).
 
-> **Status.** Milestone 0 and the application baseline are done (release 1.4.0). The text below is the original plan, kept for traceability; measured resource gates remain open and are tracked in [validation](validation.md).
+> **Historical archive.** Milestone 0 and the application baseline are done (current version is in [`Cargo.toml`](../../Cargo.toml)). The text below is the original October 2026 plan, kept for traceability; measured resource gates remain open and are tracked in [validation](../validation.md).
 
 Each milestone ends with a reviewable PR and owner acceptance. Estimates are planning time boxes, not delivery promises. Do not start application implementation in the planning PR.
 
@@ -14,7 +14,7 @@ Acceptance:
 
 1. Documentation links and whitespace checks pass from a fresh checkout.
 2. The accepted Slint decision is explicit about custom drawing and unmeasured performance.
-3. Owner reviews scope and repository settings in [open-source readiness](open-source.md).
+3. Owner reviews scope and repository settings in [open-source readiness](../open-source.md).
 4. Changes remain on a feature branch and enter the default branch only through a PR approved by the owner.
 
 ## 1. Prove the platform and framework (2-3 days)
@@ -27,14 +27,14 @@ Acceptance:
 2. Taskbar shortcut opens a larger calendar. Relaunch forwards activation to one process without duplicate tray icons. Hide and restart preserve a valid lifecycle.
 3. Normal close hides to tray; Quit exits. Tray recovery after Explorer restart works or a blocking issue is recorded before full UI implementation.
 4. Mixed-DPI positioning, first keyboard navigation, and Narrator discoverability are demonstrated.
-5. Release-build metrics are recorded using [validation](validation.md); pass targets or obtain an explicit adjustment backed by measurements.
+5. Release-build metrics are recorded using [validation](../validation.md); pass targets or obtain an explicit adjustment backed by measurements.
 6. A separate Windows calendar probe demonstrates read-only enumeration and occurrence queries for the intended packaging model, or records a blocker for owner review before package/distribution decisions.
 
 Gate: record passing integration/performance evidence in ADR 0001 before building the full UI; bring blockers to the owner if the accepted decision needs revision.
 
 ## 2. Approve the visual design (about 1 day)
 
-Superseded on 2026-11-01: the design now lives on the owner's design canvas ([ADR 0011](decisions/0011-windows-only-design-refresh.md)). Historically: use Penpot through MCP for the redesigned compact view and settings (expanded-view designs are historical). Organize Overview, Calendar, Settings, States, Languages, and Design system on separate pages. Commit portable design sources and review evidence under `design/`; document asset provenance.
+Superseded on 2026-11-01: the design now lives on the owner's design canvas ([ADR 0011](../decisions/0011-windows-only-design-refresh.md)). Historically: use Penpot through MCP for the redesigned compact view and settings (expanded-view designs are historical). Organize Overview, Calendar, Settings, States, Languages, and Design system on separate pages. Commit portable design sources and review evidence under `design/`; document asset provenance.
 
 Acceptance:
 
@@ -42,7 +42,7 @@ Acceptance:
 2. Review at 100%, 150%, and 200% scaling; include long localized month/day labels and Windows high-contrast behavior.
 3. Keep the compact calendar readable. The owner removed the expanded agenda view; do not restore it or add placeholder event actions.
 4. Owner accepts the previews and interaction behavior before visual implementation.
-5. Apply [the required features](features.md): weekday/date text, selectable gray weekdays, current-month label, event dots, and Settings/Calendars/About designs including the two requested links.
+5. Apply [the required features](../features.md): weekday/date text, selectable gray weekdays, current-month label, event dots, and Settings/Calendars/About designs including the two requested links.
 6. General includes a language selector: English by default, Russian, Spanish, and Japanese. Check layout with long Spanish/Russian strings and Japanese glyphs; do not assume the English layout proves localized usability.
 
 ## 3. Complete the offline calendar (2-4 days)
