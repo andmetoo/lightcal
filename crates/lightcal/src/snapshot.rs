@@ -24,18 +24,36 @@ impl HeadlessPlatform {
     }
 
     pub fn render_to_png(&self, path: &Path, width: u32, height: u32) -> std::io::Result<()> {
+        let scale = SNAPSHOT_SCALE.with(std::cell::Cell::get);
+        self.render_to_png_scaled(path, width, height, scale)
+    }
+
+    pub fn render_to_png_scaled(
+        &self,
+        path: &Path,
+        width: u32,
+        height: u32,
+        scale: u32,
+    ) -> std::io::Result<()> {
+        let scale = scale.clamp(1, 4);
+        let phys_w = width * scale;
+        let phys_h = height * scale;
         self.window
-            .set_size(slint::PhysicalSize::new(width, height));
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: scale as f32,
+            });
+        self.window
+            .set_size(slint::PhysicalSize::new(phys_w, phys_h));
         self.window.request_redraw();
         slint::platform::update_timers_and_animations();
         let mut pixels = vec![
             slint::platform::software_renderer::PremultipliedRgbaColor::default();
-            (width * height) as usize
+            (phys_w * phys_h) as usize
         ];
         self.window.draw_if_needed(|renderer| {
-            renderer.render(&mut pixels, width as usize);
+            renderer.render(&mut pixels, phys_w as usize);
         });
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        let mut rgba = Vec::with_capacity((phys_w * phys_h * 4) as usize);
         for px in pixels {
             if px.alpha == 255 {
                 rgba.push(px.red);
@@ -58,16 +76,22 @@ impl HeadlessPlatform {
                 rgba.push(px.alpha);
             }
         }
-        write_rgba_png(path, width, height, &rgba)
+        write_rgba_png(path, phys_w, phys_h, &rgba)
     }
 }
 
 thread_local! {
+    static SNAPSHOT_SCALE: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
     static START: std::time::Instant = std::time::Instant::now();
     /// Test clock: while set, Slint's time (animations, timers, `animation-tick()`) moves
     /// only when a test advances it, so motion tests do not depend on machine speed.
     static TEST_TIME: std::cell::Cell<Option<std::time::Duration>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// Sets the pixel scale multiplier (`1..=4`) used by [`HeadlessPlatform::render_to_png`].
+pub fn set_snapshot_scale(scale: u32) {
+    SNAPSHOT_SCALE.with(|cell| cell.set(scale.clamp(1, 4)));
 }
 
 /// Stops Slint's clock on this thread at its current time; see [`advance_test_time`].

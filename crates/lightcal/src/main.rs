@@ -4345,8 +4345,16 @@ fn main() {
     if let Some(pos) = args.iter().position(|a| a == "--render-snapshots") {
         let out_dir = args
             .get(pos + 1)
+            .filter(|a| !a.starts_with('-'))
             .map(Path::new)
             .unwrap_or_else(|| Path::new("target/snapshots"));
+        let scale = args
+            .iter()
+            .position(|a| a == "--scale")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(1);
+        lightcal::snapshot::set_snapshot_scale(scale);
         render_snapshots_to_dir(out_dir).expect("Failed to render UI snapshots");
         return;
     }

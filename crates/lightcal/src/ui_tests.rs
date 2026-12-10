@@ -4289,3 +4289,40 @@ fn thanks_prompt_triggers_only_once_after_threshold() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn headless_snapshot_supports_hidpi_scale_factors() {
+    let platform = HeadlessPlatform::new();
+    let helper = HeadlessPlatform {
+        window: platform.window.clone(),
+    };
+    slint::platform::set_platform(Box::new(platform)).unwrap();
+
+    let ui = AppWindow::new().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-hidpi-snap-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ctrl = controller(&dir);
+    ui.show().unwrap();
+    ctrl.sync_to_ui(&ui);
+
+    let read_ihdr = |path: &std::path::Path| -> (u32, u32) {
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(&bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        let w = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+        let h = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+        (w, h)
+    };
+
+    let p1 = dir.join("cal-1x.png");
+    helper.render_to_png_scaled(&p1, 376, 456, 1).unwrap();
+    assert_eq!(read_ihdr(&p1), (376, 456));
+
+    let p2 = dir.join("cal-2x.png");
+    helper.render_to_png_scaled(&p2, 376, 456, 2).unwrap();
+    assert_eq!(read_ihdr(&p2), (752, 912));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
