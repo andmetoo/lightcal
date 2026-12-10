@@ -74,11 +74,7 @@ shared exclusive selectors and optically centered icons. Today's default state
 does not display a permanent keyboard-focus ring. Localized shortcut-error
 specimens cover all four languages. See [the final review evidence](../../design/README.md).
 
-The owner subsequently chose Onest 5.3 for Windows. The design pins the Fontsource package
-to 5.3.1 and prepares native Onest 2.001 font files with OFL attribution;
-[font provenance](../../design/fonts/onest/README.md) distinguishes those package
-and font versions from Penpot's unreported hosted binary revision. This is a
-design-font decision; the shipped Slint UI remains a separate implementation.
+The owner subsequently chose Onest 5.3 for Windows. The design originally pinned the Fontsource package to 5.3.1 and vendored native Onest 2.001 font files with OFL attribution (later removed after Onest was retired in ADR 0011 and replaced by bundled IBM Plex Sans in v1.4.0). This was a design-font decision; the shipped Slint UI remains a separate implementation.
 
 The owner screenshots inform small-size icon legibility and removal of
 irrelevant Windows controls. Penpot exports are inspected at their actual

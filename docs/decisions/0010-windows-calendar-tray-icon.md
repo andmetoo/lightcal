@@ -5,7 +5,7 @@ The icon artwork is superseded by
 [ADR 0011](0011-windows-only-design-refresh.md) (2026-11-01). Linked Penpot
 scripts and exports were removed; the Penpot file is archived in
 [design/archive](../../design/archive/).
-Supersedes [ADR 0009](0009-windows-date-numerals.md).
+Supersedes [ADR 0009](../archive/0009-windows-date-numerals.md).
 
 The owner found the numeral-only Windows icon visually anonymous beside native
 tray icons. The previous calendar badge was easier to recognize despite its

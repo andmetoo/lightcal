@@ -504,7 +504,12 @@ mod tests {
             area.anchor_by_tray(TaskbarEdge::Bottom, 1560, 1240, 24),
             (336, 8)
         );
-        // Current 448×360 settings at 200% DPI (896×720) fits a 1080p work area.
+        // Current 476×456 settings at 200% DPI (952×912) fits a 1080p work area.
+        assert_eq!(
+            area.anchor_by_tray(TaskbarEdge::Bottom, 952, 912, 24),
+            (944, 104)
+        );
+        // Earlier 448×360 settings at 200% DPI (896×720) fits a 1080p work area.
         assert_eq!(
             area.anchor_by_tray(TaskbarEdge::Bottom, 896, 720, 24),
             (1000, 296)

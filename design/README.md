@@ -1,8 +1,6 @@
 # Lightcal design
 
-The current design is the November 1, 2026 refresh, recorded in
-[ADR 0011](../docs/decisions/0011-windows-only-design-refresh.md). It targets
-Windows only.
+> **Historical reference (November 1–4, 2026).** These canvas boards record the [ADR 0011](../docs/decisions/0011-windows-only-design-refresh.md) Windows refresh (`352 × 432` calendar, `448 × 360` settings, Segoe UI) before macOS support ([ADR 0019](../docs/decisions/0019-macos-support.md)), the v1.4.0 readability & tactile refresh (`376 × 456` / `476 × 456`, bundled IBM Plex Sans, warm matte paper tokens), the Thank-You dialog, and the seasonal winter garland ([ADR 0020](../docs/decisions/0020-winter-garland.md)). For current UI tokens, sizes, and typography, use [`crates/lightcal/ui/theme.slint`](../crates/lightcal/ui/theme.slint) and [`crates/lightcal/ui/app.slint`](../crates/lightcal/ui/app.slint) as the source of truth.
 
 ## Where it lives
 

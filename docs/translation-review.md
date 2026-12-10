@@ -1,6 +1,6 @@
 # Translation review
 
-Date: 2026-11-09. Status: editorial brief for the native review required by [ADR 0014](decisions/0014-ten-languages.md). No catalog string was changed by this review.
+Date: 2026-11-09. Status: **partially applied** editorial brief for the native review required by [ADR 0014](decisions/0014-ten-languages.md). Some English strings (such as `Something went wrong. Try again.` and `Built with Rust and Slint, without an embedded browser.`) were later adopted in `crates/lightcal/src/i18n.rs`, while several English and localized replacements below (including `Open Privacy Settings`, `Retry Sync`, `Conclua o login`, `Открыть Календарь`, and `Abrir Calendario`) remain open.
 
 Lightcal already has a full interface in English, German, Spanish, French, Brazilian Portuguese, Russian, Ukrainian, Japanese, Simplified Chinese and Korean. German and Japanese are the closest to something a person would write. Russian and Ukrainian are fluent and then drop into Windows jargon. Spanish changes between formal and informal you. Korean, and parts of Chinese and Portuguese, still read as a line-by-line transfer from English. The English source has the same problem in a different form: several strings are written for the developer who built the screen, which is the voice Apple’s writing guidance tells an app to leave behind.
 

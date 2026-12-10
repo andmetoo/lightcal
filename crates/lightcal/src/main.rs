@@ -4276,6 +4276,77 @@ fn run_calendar_action(ui_weak: slint::Weak<AppWindow>, action: CalendarAction, 
     });
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SnapshotCliArgs {
+    out_dir: std::path::PathBuf,
+    scale: u32,
+    filter: Option<String>,
+}
+
+fn parse_snapshot_scale(raw: &str) -> Result<u32, String> {
+    match raw.trim().parse::<u32>() {
+        Ok(n @ 1..=4) => Ok(n),
+        _ => Err("--scale requires an integer between 1 and 4.".into()),
+    }
+}
+
+fn parse_snapshot_cli_args(args: &[String]) -> Result<Option<SnapshotCliArgs>, String> {
+    if !args.iter().skip(1).any(|a| a == "--render-snapshots") {
+        return Ok(None);
+    }
+    let mut out_dir = std::path::PathBuf::from("target/snapshots");
+    let mut scale: u32 = 1;
+    let mut filter: Option<String> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--render-snapshots" {
+            if let Some(next) = args.get(i + 1) {
+                if !next.is_empty() && !next.starts_with('-') {
+                    out_dir = std::path::PathBuf::from(next);
+                    i += 1;
+                }
+            }
+        } else if let Some(raw) = arg.strip_prefix("--scale=") {
+            scale = parse_snapshot_scale(raw)?;
+        } else if arg == "--scale" {
+            let Some(next) = args.get(i + 1) else {
+                return Err("--scale requires an integer between 1 and 4.".into());
+            };
+            scale = parse_snapshot_scale(next)?;
+            i += 1;
+        } else if let Some(raw) = arg.strip_prefix("--filter=") {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err("--filter requires a non-empty substring.".into());
+            }
+            filter = Some(trimmed.to_string());
+        } else if arg == "--filter" {
+            let Some(next) = args.get(i + 1) else {
+                return Err("--filter requires a non-empty substring.".into());
+            };
+            let trimmed = next.trim();
+            if trimmed.is_empty()
+                || matches!(trimmed, "--render-snapshots" | "--scale" | "--filter")
+                || trimmed.starts_with("--scale=")
+                || trimmed.starts_with("--filter=")
+            {
+                return Err("--filter requires a non-empty substring.".into());
+            }
+            filter = Some(trimmed.to_string());
+            i += 1;
+        }
+        i += 1;
+    }
+
+    Ok(Some(SnapshotCliArgs {
+        out_dir,
+        scale,
+        filter,
+    }))
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let native_smoke_requested = args.iter().any(|arg| arg == "--smoke-native");
@@ -4342,21 +4413,29 @@ fn main() {
         }
         return;
     }
-    if let Some(pos) = args.iter().position(|a| a == "--render-snapshots") {
-        let out_dir = args
-            .get(pos + 1)
-            .filter(|a| !a.starts_with('-'))
-            .map(Path::new)
-            .unwrap_or_else(|| Path::new("target/snapshots"));
-        let scale = args
-            .iter()
-            .position(|a| a == "--scale")
-            .and_then(|i| args.get(i + 1))
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(1);
-        lightcal::snapshot::set_snapshot_scale(scale);
-        render_snapshots_to_dir(out_dir).expect("Failed to render UI snapshots");
-        return;
+    match parse_snapshot_cli_args(&args) {
+        Ok(Some(opts)) => {
+            lightcal::snapshot::set_snapshot_scale(opts.scale);
+            lightcal::snapshot::set_snapshot_filter(opts.filter.as_deref());
+            render_snapshots_to_dir(&opts.out_dir).expect("Failed to render UI snapshots");
+            let rendered = lightcal::snapshot::snapshot_rendered_count();
+            if let Some(pattern) = opts.filter.as_deref() {
+                if rendered == 0 {
+                    eprintln!("No snapshots matched --filter '{pattern}'.");
+                    std::process::exit(1);
+                }
+                println!(
+                    "Rendered {rendered} snapshot(s) matching '{pattern}' into {}",
+                    opts.out_dir.display()
+                );
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
     }
 
     let instance_id = env::var_os("LIGHTCAL_DATA_DIR")
@@ -5889,5 +5968,100 @@ mod tests {
                 "IBM Plex Sans"
             }
         );
+    }
+
+    #[test]
+    fn parse_snapshot_cli_args_handles_filters_scales_and_errors() {
+        let to_args = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+
+        assert_eq!(parse_snapshot_cli_args(&to_args(&["lightcal"])), Ok(None));
+
+        // Allows dash-prefixed suffix filters like `-dark` and `--filter=` syntax.
+        assert_eq!(
+            parse_snapshot_cli_args(&to_args(&[
+                "lightcal",
+                "--render-snapshots",
+                "target/out",
+                "--scale",
+                "2",
+                "--filter",
+                "-dark",
+            ])),
+            Ok(Some(SnapshotCliArgs {
+                out_dir: std::path::PathBuf::from("target/out"),
+                scale: 2,
+                filter: Some("-dark".into()),
+            }))
+        );
+
+        // Empty output directory falls back to default; last --filter wins in CLI order.
+        assert_eq!(
+            parse_snapshot_cli_args(&to_args(&[
+                "lightcal",
+                "--render-snapshots",
+                "",
+                "--filter=first",
+                "--scale=3",
+                "--filter",
+                "-ru",
+            ])),
+            Ok(Some(SnapshotCliArgs {
+                out_dir: std::path::PathBuf::from("target/snapshots"),
+                scale: 3,
+                filter: Some("-ru".into()),
+            }))
+        );
+
+        // Missing or empty filter values fail fast instead of rendering everything.
+        assert!(parse_snapshot_cli_args(&to_args(&[
+            "lightcal",
+            "--render-snapshots",
+            "target/out",
+            "--filter",
+        ]))
+        .is_err());
+        assert!(parse_snapshot_cli_args(&to_args(&[
+            "lightcal",
+            "--render-snapshots",
+            "target/out",
+            "--filter=",
+        ]))
+        .is_err());
+        assert!(parse_snapshot_cli_args(&to_args(&[
+            "lightcal",
+            "--render-snapshots",
+            "target/out",
+            "--filter",
+            "--scale",
+            "2",
+        ]))
+        .is_err());
+
+        // Missing, invalid, or out-of-range --scale values fail fast.
+        for bad_scale in [
+            vec!["lightcal", "--render-snapshots", "target/out", "--scale"],
+            vec![
+                "lightcal",
+                "--render-snapshots",
+                "target/out",
+                "--scale=abc",
+            ],
+            vec![
+                "lightcal",
+                "--render-snapshots",
+                "target/out",
+                "--scale",
+                "0",
+            ],
+            vec![
+                "lightcal",
+                "--render-snapshots",
+                "target/out",
+                "--scale",
+                "5",
+            ],
+        ] {
+            assert!(parse_snapshot_cli_args(&to_args(&bad_scale)).is_err());
+        }
     }
 }

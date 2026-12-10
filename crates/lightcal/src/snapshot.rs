@@ -23,9 +23,27 @@ impl HeadlessPlatform {
         Self { window }
     }
 
+    /// Applies the active snapshot scale factor and lays out the window at `width × height`
+    /// logical pixels before querying preferred sizes or dispatching logical pointer events.
+    pub fn prepare_layout(&self, width: u32, height: u32) {
+        let scale = SNAPSHOT_SCALE.with(std::cell::Cell::get).clamp(1, 4);
+        self.window
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: scale as f32,
+            });
+        self.window
+            .set_size(slint::PhysicalSize::new(width * scale, height * scale));
+        self.window.draw_if_needed(|_| {});
+    }
+
     pub fn render_to_png(&self, path: &Path, width: u32, height: u32) -> std::io::Result<()> {
+        if !snapshot_matches_filter(path) {
+            return Ok(());
+        }
         let scale = SNAPSHOT_SCALE.with(std::cell::Cell::get);
-        self.render_to_png_scaled(path, width, height, scale)
+        self.render_to_png_scaled(path, width, height, scale)?;
+        record_snapshot_rendered();
+        Ok(())
     }
 
     pub fn render_to_png_scaled(
@@ -82,6 +100,9 @@ impl HeadlessPlatform {
 
 thread_local! {
     static SNAPSHOT_SCALE: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+    static SNAPSHOT_FILTER: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    static SNAPSHOT_RENDERED_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static START: std::time::Instant = std::time::Instant::now();
     /// Test clock: while set, Slint's time (animations, timers, `animation-tick()`) moves
     /// only when a test advances it, so motion tests do not depend on machine speed.
@@ -92,6 +113,41 @@ thread_local! {
 /// Sets the pixel scale multiplier (`1..=4`) used by [`HeadlessPlatform::render_to_png`].
 pub fn set_snapshot_scale(scale: u32) {
     SNAPSHOT_SCALE.with(|cell| cell.set(scale.clamp(1, 4)));
+}
+
+/// Sets an optional case-insensitive filename substring filter for headless snapshot renders
+/// and resets the rendered snapshot counter.
+pub fn set_snapshot_filter(filter: Option<&str>) {
+    let normalized = filter
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase);
+    SNAPSHOT_FILTER.with(|cell| *cell.borrow_mut() = normalized);
+    SNAPSHOT_RENDERED_COUNT.with(|cell| cell.set(0));
+}
+
+/// Increments the count of PNGs rendered during the active snapshot run.
+pub fn record_snapshot_rendered() {
+    SNAPSHOT_RENDERED_COUNT.with(|cell| cell.set(cell.get() + 1));
+}
+
+/// Returns how many PNGs were rendered since the last [`set_snapshot_filter`] call.
+pub fn snapshot_rendered_count() -> usize {
+    SNAPSHOT_RENDERED_COUNT.with(std::cell::Cell::get)
+}
+
+/// Returns true when `path` should be rendered under the active snapshot filter.
+pub fn snapshot_matches_filter(path: &Path) -> bool {
+    SNAPSHOT_FILTER.with(|cell| {
+        let borrowed = cell.borrow();
+        let Some(filter) = borrowed.as_deref() else {
+            return true;
+        };
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.to_ascii_lowercase().contains(filter))
+            .unwrap_or(false)
+    })
 }
 
 /// Stops Slint's clock on this thread at its current time; see [`advance_test_time`].
@@ -127,7 +183,7 @@ impl slint::platform::Platform for HeadlessPlatform {
 
 pub fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
     assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
 
@@ -215,4 +271,44 @@ fn crc32(data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FilterResetGuard;
+
+    impl Drop for FilterResetGuard {
+        fn drop(&mut self) {
+            set_snapshot_filter(None);
+        }
+    }
+
+    #[test]
+    fn snapshot_filter_matches_case_insensitive_filename_substring() {
+        let _guard = FilterResetGuard;
+        set_snapshot_filter(None);
+        assert_eq!(snapshot_rendered_count(), 0);
+        assert!(snapshot_matches_filter(Path::new(
+            "target/snapshots/calendar-dark.png"
+        )));
+
+        set_snapshot_filter(Some("Winter"));
+        assert!(snapshot_matches_filter(Path::new(
+            "target/snapshots/calendar-winter-dark.png"
+        )));
+        assert!(!snapshot_matches_filter(Path::new(
+            "target/snapshots/settings-app-light.png"
+        )));
+        record_snapshot_rendered();
+        assert_eq!(snapshot_rendered_count(), 1);
+
+        // Blank filter clears filtering and resets the rendered counter.
+        set_snapshot_filter(Some("   "));
+        assert_eq!(snapshot_rendered_count(), 0);
+        assert!(snapshot_matches_filter(Path::new(
+            "target/snapshots/settings-app-light.png"
+        )));
+    }
 }

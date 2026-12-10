@@ -1,24 +1,26 @@
 # Contributing to Lightcal
 
-Lightcal is a small Rust and Slint calendar for Windows. Start with the [documentation index](docs/README.md) and [required features](docs/features.md). Discuss substantial scope or architecture changes in an issue before implementing them.
+Lightcal is a small Rust and Slint calendar for Windows and macOS 14+. Start with the [documentation index](docs/README.md) and [required features](docs/features.md). Discuss substantial scope or architecture changes in an issue before implementing them.
 
 ## Set up
 
-Install Rust (the repository pins the stable channel in `rust-toolchain.toml`), [just](https://github.com/casey/just), Python 3.9 or newer, and [Bun](https://bun.sh) for the release-script tests.
+Install Rust (the repository pins the stable channel in `rust-toolchain.toml`), [just](https://github.com/casey/just), and [Bun](https://bun.sh) for documentation checks and release scripts.
 
-```powershell
+```sh
 just check
 ```
 
-`just check` runs the Markdown link check, the release-script tests, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked`. Windows-only code sits behind `cfg`, so the same gate runs on Linux.
+`just check` runs the documentation and notice-sync check (`bun scripts/check-docs.ts`), the script tests (`bun test scripts`), `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` (including `--features native-smoke` on macOS). Platform-specific code sits behind `cfg`, so the gate runs on Linux, macOS, and Windows.
 
-Tests that write preferences must use a temporary `LIGHTCAL_DATA_DIR`. Never touch real autostart, registry, or profile data from an automated test.
+Tests that write preferences must use a temporary `LIGHTCAL_DATA_DIR`. Never touch real autostart, registry, Keychain, or profile data from an automated test.
 
 Without a display, render the UI to PNG files with no network access:
 
-```powershell
-cargo run -p lightcal --locked -- --render-snapshots target/snapshots
+```sh
+cargo run -p lightcal --locked -- --render-snapshots target/snapshots --scale 2
 ```
+
+Pass `--filter <substring>` (or `just snapshots target/snapshots <filter>`) to render a subset during iteration.
 
 `just run-demo` opens the app with sample events only. Copy `.env.example` to the ignored `.env` only when you need your own OAuth client ids; never commit it.
 
@@ -34,7 +36,7 @@ App-changing PRs update the workspace version in `Cargo.toml` and the user-visib
 
 ## Scope
 
-Calendar access is read-only. Telemetry, other event providers, and automatic update installation need an owner decision first; see [required features](docs/features.md).
+Connected calendars are read-only (Windows also supports local single-day events in **On this PC**). Remote event editing, additional event providers, and telemetry require an owner decision first; see [required features](docs/features.md).
 
 ## License and assets
 

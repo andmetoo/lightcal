@@ -1,30 +1,53 @@
-# Architecture proposal
+# Architecture
 
-Platform update (2026-11-09): [ADR 0019](decisions/0019-macos-support.md) adds macOS 14+ support with EventKit and direct Outlook/Google calendars, Dock and menu bar entry points, and signed automatic updates. Windows-specific requirements below remain Windows-specific. See [macOS validation and release status](macos.md).
-
-Status: the Rust/Slint prototype is implemented. The sections below retain the planning baseline; [ADR 0002](decisions/0002-direct-calendars-and-updates.md) supersedes its Windows-only provider and manual-install restrictions. Direct providers live in `crates/lightcal/src/calendars`, bounded HTTPS in `net.rs`, Windows credential encryption in `secure_store.rs`, and the signed portable updater in `installer.rs`. Calendar arithmetic stays in `calendar-core`; Windows timezone-name conversion is behind a platform adapter. Read [setup](provider-setup.md) for configuration and remaining live validation.
+Lightcal targets Windows (x64) and macOS 14+ (Intel and Apple Silicon; [ADR 0019](decisions/0019-macos-support.md)). Direct providers live in `crates/lightcal/src/calendars/`, bounded HTTPS in `net.rs`, Windows DPAPI credential encryption in `secure_store.rs`, macOS Keychain storage in `platform/macos/`, and the Windows signed portable updater in `installer.rs` (macOS uses Sparkle). Calendar arithmetic stays in `calendar-core`; OS timezone and native shell adapters live under `platform/`. Read [setup](provider-setup.md) and [macOS](macos.md) for configuration and desktop acceptance gates.
 
 ## Boundaries
 
 Use one process and one desktop GUI event loop. Avoid a server, browser runtime, database, or async runtime unless an actual feature needs one.
 
-Proposed Cargo workspace:
+Cargo workspace layout:
 
 ```text
 crates/
-  calendar-core/     # Pure calendar calculations and navigation state
-  lightcal/          # Application lifecycle, UI, preferences, platform adapters
-    ui/             # Slint views, selected in ADR 0001
-      app.slint       # AppWindow: the Rust-facing properties and callbacks
-      theme.slint     # Theme global: colors, radii, metrics, type scale, font
-      controls.slint  # Shared controls (switch, segmented, select, buttons, rows)
-      types.slint     # Structs exchanged with Rust
-      calendar.slint  # CalendarView, the compact popup
-      settings.slint  # SettingsView: Calendar, Accounts (states), App, About
-    src/calendar_view.rs # Formats the popup header, shaded bands and agenda for Slint
-    src/platform/
-      windows/      # Tray, window styles, shell identity, system events
-design/             # Design canvas sources, archived Penpot file, review evidence
+  calendar-core/          # Pure calendar calculations, month grids, and agenda state
+  lightcal/               # Application lifecycle, UI, preferences, providers, platform adapters
+    assets/fonts/         # Bundled IBM Plex Sans (OFL) for Latin and Cyrillic UI locales
+    ui/                   # Slint views (selected in ADR 0001)
+      app.slint           # AppWindow: Rust-facing properties/callbacks (376×456 / 476×456)
+      theme.slint         # Theme & Motion globals: colors, radii, metrics, type scale, font
+      controls.slint      # Shared controls (switch, segmented, GridSelect, buttons, FadeIn)
+      types.slint         # Structs and enums exchanged with Rust
+      calendar.slint      # CalendarView, the compact popup
+      settings.slint      # SettingsView: Calendar, Accounts, App, About
+      editor.slint        # Local single-day event editor (Windows)
+      koi.slint           # Optional koi pond background decoration
+      garland.slint       # Seasonal winter garland, snowfall, and snowdrifts (Dec 1 – Mar 1)
+      thanks.slint        # Standalone one-time thank-you and quick-share dialog
+    src/
+      main.rs             # Event loop, controller, CLI (--render-snapshots, --scale, --filter)
+      calendar_view.rs    # Formats popup header, shaded bands, and agenda for Slint
+      calendars/          # Google Calendar, Microsoft Graph, private ICS, loopback OAuth sign-in
+      i18n.rs             # Bundled 10-language UI catalogs (+ i18n/failures.rs)
+      preferences.rs      # Versioned JSON preferences with atomic writes and recovery
+      local_events.rs     # Crash-safe local-events.json store and background writer (Windows)
+      local_editor.rs     # Local event validation and editor controller (Windows)
+      secure_store.rs     # Windows DPAPI credential store (credentials.dpapi)
+      updater.rs          # GitHub Releases check, version policy, event-link allowlist
+      installer.rs        # Signed Windows in-place portable updater
+      thanks.rs           # One-time thank-you prompt persistence (thanks-prompt.json)
+      morse.rs            # International Morse twinkle encoder for WinterGarland
+      hover_follow.rs     # Critically damped spring for calendar hover highlight
+      month_fade.rs       # Month-change fade controller
+      layout_shortcuts.rs # Layout-independent Ctrl shortcuts on non-Latin keyboards
+      snapshot.rs         # Headless software renderer, PNG writer, deterministic test clock
+      snapshot_render.rs  # Headless UI snapshot suite (--render-snapshots)
+      ui_tests.rs         # Headless Slint interaction and pixel regression tests
+      native_smoke.rs     # Opt-in macOS native lifecycle smoke diagnostics
+      platform/
+        windows/          # Win32/WinRT tray, taskbar, shell, icon, clipboard, AppointmentStore
+        macos/            # AppKit/EventKit/Keychain/Sparkle Rust adapter + native.m bridge
+design/                   # Historical design canvas sources, archived Penpot file, review PNGs
 ```
 
 `AppWindow` keeps the whole Rust API and forwards data and callbacks to the view components. `AppWindow.dark-mode` is an alias of `Theme.dark`, so every module reads design tokens from `Theme` instead of taking a dark-mode input. Latin and Cyrillic text uses the bundled **IBM Plex Sans** font family (Regular 400, Medium 500, SemiBold 600, Bold 700, SIL OFL 1.1) through `Theme.font-family`, while CJK locales (`ja`, `ko`, `zh-Hans`) use platform CJK system font fallbacks.
@@ -65,4 +88,4 @@ Represent event occurrences with source ID, event ID, calendar color, timezone-a
 
 Store gray-weekday selection as a weekday set; retain a separate first-weekday preference. A platform shortcut adapter registers only an explicitly configured combination and posts activation into the existing GUI loop. Startup registration and shortcut binding need rollback/error behavior; preferences must not claim registration succeeded when it failed.
 
-The update checker is a separate bounded HTTPS request to GitHub release metadata, invoked manually. Compare stable semantic versions, exclude drafts/prereleases, preserve OS TLS validation, and handle timeout/rate-limit/offline states. Accept release-page links only from the expected repository on github.com; a response must never become an arbitrary executable or shell command. No background polling, binary installation, or restart is introduced. Document GitHub's receipt of normal connection metadata in the release privacy statement.
+The update checker sends bounded HTTPS requests to GitHub release metadata manually from Settings/About and on a daily background schedule enabled by default (toggleable in About; on macOS, Sparkle owns the scheduled check). Compare stable semantic versions, exclude drafts/prereleases, preserve OS TLS validation, and handle timeout/rate-limit/offline states. Accept release-page links only from the expected repository on `github.com`. Opt-in automatic update installation requires signed verification: pinned Authenticode on Windows (`installer.rs`, [ADR 0002](decisions/0002-direct-calendars-and-updates.md)) and Ed25519 Sparkle + Apple notarization on macOS ([ADR 0019](decisions/0019-macos-support.md)). Document GitHub's receipt of normal connection metadata in the release privacy statement.
