@@ -42,9 +42,12 @@ describe("heading anchor validation", () => {
     expect(anchors.has("notes-2")).toBe(true);
   });
 
-  test("strips inline code spans and extracts link destinations without titles", () => {
+  test("strips inline code spans atomically per CommonMark and extracts link destinations without titles", () => {
     expect(stripInlineCode("Use `[demo](missing.md)` or [real](README.md)")).toContain("[real](README.md)");
     expect(stripInlineCode("Use `[demo](missing.md)` or [real](README.md)")).not.toContain("missing.md");
+    const nestedTicks = stripInlineCode("Use `` ``` `` and [broken](missing.md) and `secret`");
+    expect(nestedTicks).toContain("[broken](missing.md)");
+    expect(nestedTicks).not.toContain("secret");
     expect(extractLinkDestination('docs/macos.md#section "macOS guide"')).toBe("docs/macos.md#section");
     expect(extractLinkDestination("<docs/my file.md> 'Title'")).toBe("docs/my file.md");
   });

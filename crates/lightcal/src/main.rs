@@ -4283,6 +4283,13 @@ struct SnapshotCliArgs {
     filter: Option<String>,
 }
 
+fn parse_snapshot_scale(raw: &str) -> Result<u32, String> {
+    match raw.trim().parse::<u32>() {
+        Ok(n @ 1..=4) => Ok(n),
+        _ => Err("--scale requires an integer between 1 and 4.".into()),
+    }
+}
+
 fn parse_snapshot_cli_args(args: &[String]) -> Result<Option<SnapshotCliArgs>, String> {
     if !args.iter().skip(1).any(|a| a == "--render-snapshots") {
         return Ok(None);
@@ -4302,16 +4309,13 @@ fn parse_snapshot_cli_args(args: &[String]) -> Result<Option<SnapshotCliArgs>, S
                 }
             }
         } else if let Some(raw) = arg.strip_prefix("--scale=") {
-            if let Ok(parsed) = raw.parse::<u32>() {
-                scale = parsed;
-            }
+            scale = parse_snapshot_scale(raw)?;
         } else if arg == "--scale" {
-            if let Some(next) = args.get(i + 1) {
-                if let Ok(parsed) = next.parse::<u32>() {
-                    scale = parsed;
-                    i += 1;
-                }
-            }
+            let Some(next) = args.get(i + 1) else {
+                return Err("--scale requires an integer between 1 and 4.".into());
+            };
+            scale = parse_snapshot_scale(next)?;
+            i += 1;
         } else if let Some(raw) = arg.strip_prefix("--filter=") {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -6032,5 +6036,32 @@ mod tests {
             "2",
         ]))
         .is_err());
+
+        // Missing, invalid, or out-of-range --scale values fail fast.
+        for bad_scale in [
+            vec!["lightcal", "--render-snapshots", "target/out", "--scale"],
+            vec![
+                "lightcal",
+                "--render-snapshots",
+                "target/out",
+                "--scale=abc",
+            ],
+            vec![
+                "lightcal",
+                "--render-snapshots",
+                "target/out",
+                "--scale",
+                "0",
+            ],
+            vec![
+                "lightcal",
+                "--render-snapshots",
+                "target/out",
+                "--scale",
+                "5",
+            ],
+        ] {
+            assert!(parse_snapshot_cli_args(&to_args(&bad_scale)).is_err());
+        }
     }
 }

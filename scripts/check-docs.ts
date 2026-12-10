@@ -31,9 +31,44 @@ function isFenceClose(line: string, fence: string): boolean {
   return true;
 }
 
-/** Strips inline backtick code spans from a Markdown line so code examples are not scanned as links. */
+/** Strips CommonMark inline backtick code spans so code examples are not scanned as links. */
 export function stripInlineCode(line: string): string {
-  return line.replace(/(`+)([\s\S]*?)\1/g, (m) => " ".repeat(m.length));
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== "`") {
+      out += line[i++];
+      continue;
+    }
+    let openEnd = i;
+    while (openEnd < line.length && line[openEnd] === "`") openEnd++;
+    const tickCount = openEnd - i;
+
+    let j = openEnd;
+    let closeEnd = -1;
+    while (j < line.length) {
+      if (line[j] !== "`") {
+        j++;
+        continue;
+      }
+      let runEnd = j;
+      while (runEnd < line.length && line[runEnd] === "`") runEnd++;
+      if (runEnd - j === tickCount) {
+        closeEnd = runEnd;
+        break;
+      }
+      j = runEnd;
+    }
+
+    if (closeEnd !== -1) {
+      out += " ".repeat(closeEnd - i);
+      i = closeEnd;
+    } else {
+      out += line.slice(i, openEnd);
+      i = openEnd;
+    }
+  }
+  return out;
 }
 
 /** Extracts the link destination from inside `(...)`, ignoring optional Markdown link titles. */

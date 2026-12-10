@@ -632,8 +632,7 @@ fn render_thanks_boards(helper: &HeadlessPlatform, out_dir: &Path) -> std::io::R
         theme.set_font_family(font.into());
         crate::populate_thanks_prompt(&prompt, locale);
         prompt.set_link_copied(copied);
-        helper.window.set_size(slint::PhysicalSize::new(444, 380));
-        helper.window.draw_if_needed(|_| {});
+        helper.prepare_layout(444, 380);
         let h = (prompt.get_preferred_window_height().ceil() as u32).max(320);
         helper.render_to_png(&path, 444, h)?;
     }
@@ -1364,6 +1363,13 @@ fn render_settings_snapshots(
     // The end of the Calendar tab, below the fold, with Koi selected: its label in every
     // language next to the decoration track.
     for locale in LocaleCode::ALL {
+        let path = out_dir.join(format!(
+            "settings-calendar-end-light-{}.png",
+            locale.as_str()
+        ));
+        if !snapshot_matches_filter(&path) {
+            continue;
+        }
         reset(ctrl);
         ctrl.prefs.set_locale(locale);
         ctrl.prefs
@@ -1372,8 +1378,7 @@ fn render_settings_snapshots(
         ctrl.prefs.theme = ThemePreference::Light;
         ctrl.sync_to_ui(ui);
         // Lay the tab out at settings size before scrolling it.
-        helper.window.set_size(slint::PhysicalSize::new(476, 456));
-        helper.window.draw_if_needed(|_| {});
+        helper.prepare_layout(476, 456);
         let scroll = |delta_y| {
             ui.window()
                 .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
@@ -1383,14 +1388,7 @@ fn render_settings_snapshots(
                 });
         };
         scroll(-1000.0);
-        helper.render_to_png(
-            &out_dir.join(format!(
-                "settings-calendar-end-light-{}.png",
-                locale.as_str()
-            )),
-            476,
-            456,
-        )?;
+        helper.render_to_png(&path, 476, 456)?;
         scroll(1000.0);
     }
 
@@ -1430,6 +1428,10 @@ fn render_settings_snapshots(
             ThemePreference::Dark,
         ),
     ] {
+        let path = out_dir.join(format!("{name}.png"));
+        if !snapshot_matches_filter(&path) {
+            continue;
+        }
         reset(ctrl);
         ctrl.prefs.set_locale(locale);
         ctrl.prefs
@@ -1437,8 +1439,7 @@ fn render_settings_snapshots(
         ctrl.settings_tab = 0;
         ctrl.prefs.theme = theme;
         ctrl.sync_to_ui(ui);
-        helper.window.set_size(slint::PhysicalSize::new(476, 456));
-        helper.window.draw_if_needed(|_| {});
+        helper.prepare_layout(476, 456);
         let scroll = |delta_y| {
             ui.window()
                 .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
@@ -1448,7 +1449,7 @@ fn render_settings_snapshots(
                 });
         };
         scroll(-1000.0);
-        helper.render_to_png(&out_dir.join(format!("{name}.png")), 476, 456)?;
+        helper.render_to_png(&path, 476, 456)?;
         scroll(1000.0);
     }
     ctrl.cal_state.update_today(saved_today);

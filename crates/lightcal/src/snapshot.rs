@@ -23,6 +23,19 @@ impl HeadlessPlatform {
         Self { window }
     }
 
+    /// Applies the active snapshot scale factor and lays out the window at `width × height`
+    /// logical pixels before querying preferred sizes or dispatching logical pointer events.
+    pub fn prepare_layout(&self, width: u32, height: u32) {
+        let scale = SNAPSHOT_SCALE.with(std::cell::Cell::get).clamp(1, 4);
+        self.window
+            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                scale_factor: scale as f32,
+            });
+        self.window
+            .set_size(slint::PhysicalSize::new(width * scale, height * scale));
+        self.window.draw_if_needed(|_| {});
+    }
+
     pub fn render_to_png(&self, path: &Path, width: u32, height: u32) -> std::io::Result<()> {
         if !snapshot_matches_filter(path) {
             return Ok(());
