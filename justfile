@@ -24,12 +24,13 @@ _check-rust:
 
 # Render headless UI snapshots at 2x scale; optional substring filter
 [positional-arguments]
-[script("bun")]
+[script("bun", "--no-env-file")]
 [extension(".ts")]
 snapshots dir="target/snapshots" filter="":
     const [dir, filter] = process.argv.slice(2);
-    const args = ["run", "-p", "lightcal", "--locked", "--", "--render-snapshots", dir, "--scale", "2"];
-    if (filter) args.push("--filter", filter);
+    const targetDir = dir || "target/snapshots";
+    const args = ["run", "-p", "lightcal", "--locked", "--", "--render-snapshots", targetDir, "--scale", "2"];
+    if (filter) args.push(`--filter=${filter}`);
     const { exitCode } = Bun.spawnSync(["cargo", ...args], { stdio: ["inherit", "inherit", "inherit"] });
     process.exit(exitCode ?? 1);
 

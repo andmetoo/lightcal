@@ -20,7 +20,7 @@ Current application version is defined in [`Cargo.toml`](../Cargo.toml) and rele
 
 | Document | Status |
 | --- | --- |
-| [Several accounts per provider](decisions/0018-multiple-accounts.md) | **Approved, not implemented yet.** Current builds still connect one Google and one Microsoft account (`credentials.dpapi`). |
+| [Several accounts per provider](decisions/0018-multiple-accounts.md) | **Approved, not implemented yet.** Current builds still connect one Google and one Microsoft account (`credentials.dpapi` on Windows / macOS Keychain). |
 | [Translation review](translation-review.md) | **Partially applied.** Editorial pass on interface copy; several English and localized replacements remain open. |
 
 ## Active decision records

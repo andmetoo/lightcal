@@ -14,6 +14,39 @@ export function decodePath(path: string): string {
   });
 }
 
+/** Matches a CommonMark fenced code block opening (<= 3 leading spaces; backtick info has no backticks). */
+function matchFenceOpen(line: string): string | null {
+  const match = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
+  return match ? match[1] : null;
+}
+
+/** Checks whether a line closes the active CommonMark fenced code block. */
+function isFenceClose(line: string, fence: string): boolean {
+  const stripped = line.replace(/^ {0,3}/, "").trimEnd();
+  if (stripped.length < fence.length) return false;
+  const marker = fence[0];
+  for (let i = 0; i < stripped.length; i++) {
+    if (stripped[i] !== marker) return false;
+  }
+  return true;
+}
+
+/** Strips inline backtick code spans from a Markdown line so code examples are not scanned as links. */
+export function stripInlineCode(line: string): string {
+  return line.replace(/(`+)([\s\S]*?)\1/g, (m) => " ".repeat(m.length));
+}
+
+/** Extracts the link destination from inside `(...)`, ignoring optional Markdown link titles. */
+export function extractLinkDestination(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("<")) {
+    const end = trimmed.indexOf(">");
+    if (end > 1) return trimmed.slice(1, end);
+  }
+  const space = trimmed.search(/\s/);
+  return space === -1 ? trimmed : trimmed.slice(0, space);
+}
+
 /** Converts a Markdown heading to a GitHub-style anchor slug. */
 export function slugifyHeading(heading: string): string {
   return heading
@@ -21,11 +54,11 @@ export function slugifyHeading(heading: string): string {
     .replace(/\s+#+\s*$/, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[`*_~]/g, "")
+    .replace(/[`*~]/g, "")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}_\s-]/gu, "")
     .trim()
-    .replace(/ /g, "-");
+    .replace(/[ \t]/g, "-");
 }
 
 /** Extracts all GitHub-style heading anchors from Markdown content, ignoring fenced code blocks. */
@@ -35,17 +68,14 @@ export function extractHeadingAnchors(content: string): Set<string> {
   let fence: string | null = null;
 
   for (const line of content.split(/\r?\n/)) {
-    const trimmed = line.trimStart();
     if (!fence) {
-      const openMatch = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (openMatch) {
-        fence = openMatch[1];
+      const opened = matchFenceOpen(line);
+      if (opened) {
+        fence = opened;
         continue;
       }
     } else {
-      const marker = fence[0];
-      const closeMatch = new RegExp(`^${marker}{${fence.length},}\\s*$`).exec(trimmed);
-      if (closeMatch) {
+      if (isFenceClose(line, fence)) {
         fence = null;
       }
       continue;
@@ -56,9 +86,16 @@ export function extractHeadingAnchors(content: string): Set<string> {
     const base = slugifyHeading(headingMatch[1]);
     if (!base) continue;
 
-    const seen = counts.get(base) ?? 0;
-    counts.set(base, seen + 1);
-    anchors.add(seen === 0 ? base : `${base}-${seen}`);
+    let candidate = base;
+    if (anchors.has(candidate)) {
+      let suffix = counts.get(base) ?? 1;
+      while (anchors.has(`${base}-${suffix}`)) suffix++;
+      candidate = `${base}-${suffix}`;
+      counts.set(base, suffix + 1);
+    } else {
+      counts.set(base, 1);
+    }
+    anchors.add(candidate);
   }
   return anchors;
 }
@@ -96,8 +133,12 @@ export function checkThirdPartyNotices(
     if (crateCol === "Crate" || /^-+$/.test(crateCol.replace(/\s+/g, ""))) return;
 
     const crateNames = [...crateCol.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    if (crateNames.length === 0) return;
     const listedVersions = [...versionCol.matchAll(/`(\d+\.\d+\.\d+(?:[-+][^`]+)?)`/g)].map((m) => m[1]);
-    if (crateNames.length === 0 || listedVersions.length === 0) return;
+    if (listedVersions.length === 0) {
+      errors.push(`${fileName}:${number}: crate row is missing a backticked semver version`);
+      return;
+    }
 
     for (const crateName of crateNames) {
       const actual = lockPackages.get(crateName);
@@ -145,13 +186,28 @@ export function runDocsCheck(root = resolve(import.meta.dir, "..")): { checked: 
     checked++;
     const content = readFileSync(path, "utf8");
     anchorsByPath.set(path, extractHeadingAnchors(content));
+    let fence: string | null = null;
     // Windows checkouts may use CRLF; Git stores LF. Only spaces and tabs count.
     content.split(/\r?\n/).forEach((line, index) => {
       const number = index + 1;
       if (line !== line.trimEnd()) errors.push(`${name}:${number}: trailing whitespace`);
-      for (const match of line.matchAll(link)) {
-        const target = match[1].trim().replace(/^<|>$/g, "");
-        if (scheme.test(target) || target.startsWith("//")) continue;
+      if (!fence) {
+        const opened = matchFenceOpen(line);
+        if (opened) {
+          fence = opened;
+          return;
+        }
+      } else {
+        if (isFenceClose(line, fence)) {
+          fence = null;
+        }
+        return;
+      }
+
+      const scannable = stripInlineCode(line);
+      for (const match of scannable.matchAll(link)) {
+        const target = extractLinkDestination(match[1]);
+        if (!target || scheme.test(target) || target.startsWith("//")) continue;
         const [withoutFragment, rawFragment] = target.split("#", 2);
         const local = withoutFragment.split("?")[0];
         const destination = local ? resolve(dirname(path), decodePath(local)) : path;

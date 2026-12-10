@@ -133,53 +133,54 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
     render_settings_snapshots(&mut ctrl, &ui, &helper, out_dir)?;
 
     // 10..13. Rendered 64×64 Taskbar / Tray Icons
-    let icon_colored_wk = render_squircle_icon_rgba_64(
-        TrayIconMode::WeekdayAndDate,
-        false,
-        29,
-        Weekday::Thursday,
-        (22, 1),
-        true,
-    );
-    let write_icon = |name: &str, rgba: &[u8]| -> std::io::Result<()> {
+    let write_icon = |name: &str, render: fn() -> Vec<u8>| -> std::io::Result<()> {
         let path = out_dir.join(name);
         if snapshot_matches_filter(&path) {
-            write_rgba_png(&path, 64, 64, rgba)?;
+            write_rgba_png(&path, 64, 64, &render())?;
             record_snapshot_rendered();
         }
         Ok(())
     };
-    write_icon("10-icon-colored-weekday-64.png", &icon_colored_wk)?;
-
-    let icon_mono_dark = render_squircle_icon_rgba_64(
-        TrayIconMode::WeekdayAndDate,
-        true,
-        29,
-        Weekday::Thursday,
-        (22, 1),
-        true,
-    );
-    write_icon("11-icon-mono-weekday-dark-64.png", &icon_mono_dark)?;
-
-    let icon_mono_light = render_squircle_icon_rgba_64(
-        TrayIconMode::WeekdayAndDate,
-        true,
-        29,
-        Weekday::Thursday,
-        (22, 1),
-        false,
-    );
-    write_icon("12-icon-mono-weekday-light-64.png", &icon_mono_light)?;
-
-    let icon_colored_time = render_squircle_icon_rgba_64(
-        TrayIconMode::TimeAndDate,
-        false,
-        29,
-        Weekday::Thursday,
-        (22, 1),
-        true,
-    );
-    write_icon("13-icon-colored-time-64.png", &icon_colored_time)?;
+    write_icon("10-icon-colored-weekday-64.png", || {
+        render_squircle_icon_rgba_64(
+            TrayIconMode::WeekdayAndDate,
+            false,
+            29,
+            Weekday::Thursday,
+            (22, 1),
+            true,
+        )
+    })?;
+    write_icon("11-icon-mono-weekday-dark-64.png", || {
+        render_squircle_icon_rgba_64(
+            TrayIconMode::WeekdayAndDate,
+            true,
+            29,
+            Weekday::Thursday,
+            (22, 1),
+            true,
+        )
+    })?;
+    write_icon("12-icon-mono-weekday-light-64.png", || {
+        render_squircle_icon_rgba_64(
+            TrayIconMode::WeekdayAndDate,
+            true,
+            29,
+            Weekday::Thursday,
+            (22, 1),
+            false,
+        )
+    })?;
+    write_icon("13-icon-colored-time-64.png", || {
+        render_squircle_icon_rgba_64(
+            TrayIconMode::TimeAndDate,
+            false,
+            29,
+            Weekday::Thursday,
+            (22, 1),
+            true,
+        )
+    })?;
 
     // November 2026 events matching Penpot NOVEMBER_2026
     let nov = |day: u8| LocalDate::new(2026, 11, day).unwrap();
@@ -598,10 +599,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
 
 /// One-time Thank-You & Quick-Share dialog across themes, locales, and Copied state.
 fn render_thanks_boards(helper: &HeadlessPlatform, out_dir: &Path) -> std::io::Result<()> {
-    let prompt = crate::ThanksPrompt::new().expect("Failed to create headless ThanksPrompt");
-    prompt.global::<crate::Motion>().set_enabled(false);
-    prompt.show().expect("Failed to show headless ThanksPrompt");
-    for (name, locale, dark, copied) in [
+    let boards = [
         ("thanks-light.png", LocaleCode::En, false, false),
         ("thanks-dark.png", LocaleCode::En, true, false),
         ("thanks-ru-light.png", LocaleCode::Ru, false, false),
@@ -609,7 +607,21 @@ fn render_thanks_boards(helper: &HeadlessPlatform, out_dir: &Path) -> std::io::R
         ("thanks-de-light.png", LocaleCode::De, false, false),
         ("thanks-ja-dark.png", LocaleCode::Ja, true, false),
         ("thanks-copied-light.png", LocaleCode::En, false, true),
-    ] {
+    ];
+    if !boards
+        .iter()
+        .any(|(name, _, _, _)| snapshot_matches_filter(&out_dir.join(name)))
+    {
+        return Ok(());
+    }
+    let prompt = crate::ThanksPrompt::new().expect("Failed to create headless ThanksPrompt");
+    prompt.global::<crate::Motion>().set_enabled(false);
+    prompt.show().expect("Failed to show headless ThanksPrompt");
+    for (name, locale, dark, copied) in boards {
+        let path = out_dir.join(name);
+        if !snapshot_matches_filter(&path) {
+            continue;
+        }
         let theme = prompt.global::<crate::Theme>();
         theme.set_dark(dark);
         let font = if cfg!(target_os = "macos") && locale == LocaleCode::Ja {
@@ -623,7 +635,7 @@ fn render_thanks_boards(helper: &HeadlessPlatform, out_dir: &Path) -> std::io::R
         helper.window.set_size(slint::PhysicalSize::new(444, 380));
         helper.window.draw_if_needed(|_| {});
         let h = (prompt.get_preferred_window_height().ceil() as u32).max(320);
-        helper.render_to_png(&out_dir.join(name), 444, h)?;
+        helper.render_to_png(&path, 444, h)?;
     }
     Ok(())
 }

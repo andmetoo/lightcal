@@ -19,7 +19,7 @@
 - **Current specs:** [docs/README.md](docs/README.md) (top section) -> [docs/features.md](docs/features.md), [docs/architecture.md](docs/architecture.md), [docs/macos.md](docs/macos.md), [docs/windows-installer.md](docs/windows-installer.md), [docs/provider-setup.md](docs/provider-setup.md).
 - **Current UI metrics & tokens:** [crates/lightcal/ui/theme.slint](crates/lightcal/ui/theme.slint) and [crates/lightcal/ui/app.slint](crates/lightcal/ui/app.slint) (`376 × 456` / `376 × 468` Calendar, `476 × 456` / `476 × 468` Settings, bundled IBM Plex Sans + OS CJK fallbacks).
 - **Historical / non-authoritative:** [docs/archive/](docs/archive/) and [design/canvas/](design/canvas/) are historical references from before the v1.3.2/v1.4.0 refresh — do **not** revert current UI tokens or window sizes to match them.
-- **Approved, not implemented yet:** [ADR 0018](docs/decisions/0018-multiple-accounts.md) (multiple accounts per provider). Current code still connects one Google and one Microsoft account in `credentials.dpapi`.
+- **Approved, not implemented yet:** [ADR 0018](docs/decisions/0018-multiple-accounts.md) (multiple accounts per provider). Current code still connects one Google and one Microsoft account (`credentials.dpapi` on Windows / macOS Keychain).
 - **Partially applied backlog:** [docs/translation-review.md](docs/translation-review.md).
 
 ## Codebase map

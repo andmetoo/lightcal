@@ -170,7 +170,7 @@ impl slint::platform::Platform for HeadlessPlatform {
 
 pub fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
     assert_eq!(rgba.len(), (width as usize) * (height as usize) * 4);
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
 
