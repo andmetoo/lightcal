@@ -2,7 +2,7 @@
 
 # Lightcal
 
-Lightcal 1.4.0 is a small calendar that lives in the Windows tray and the macOS menu bar. Click its icon, or press your own shortcut, to see the month, the days that have events and today's agenda. Connect Google, Outlook or private ICS calendars if you want them: Lightcal only reads them, works without an account of its own and sends no telemetry. It is written in Rust and [Slint](https://slint.dev), with no browser engine inside.
+Lightcal 1.4.0 is a small calendar that lives in the Windows tray and the macOS menu bar. Click its icon, or press your own shortcut, to see the month, the days that have events and today's agenda. Connect Google, Outlook or private ICS calendars if you want them: Lightcal only reads them, works without an account of its own and sends no telemetry. It is written in Rust and [Slint](https://slint.dev), with no browser engine inside. Website: [koona.app/lightcal](https://koona.app/lightcal/).
 
 ## Highlights
 
@@ -74,7 +74,7 @@ Copy [.env.example](.env.example) to the ignored `.env` for the public client id
 
 ## Privacy
 
-Lightcal never changes your connected calendars and has no telemetry. It goes online only to read the calendars you connect (from Google, Microsoft or the ICS host) and to check GitHub for updates. Sign-in tokens stay in the Windows protected store, or in the macOS Keychain on a Mac. macOS Calendar events are read on the Mac through EventKit, after you allow access. Events you create in the On this PC calendar are saved only on this PC, as plain unencrypted JSON (`local-events.json` in `%APPDATA%\Lightcal`), so anyone with access to your Windows profile can read them. See [required features](docs/features.md).
+Lightcal never changes your connected calendars and has no telemetry. It goes online only to read the calendars you connect (from Google, Microsoft or the ICS host) and to check GitHub for updates. Sign-in tokens stay in the Windows protected store, or in the macOS Keychain on a Mac. macOS Calendar events are read on the Mac through EventKit, after you allow access. Events you create in the On this PC calendar are saved only on this PC, as plain unencrypted JSON (`local-events.json` in `%APPDATA%\Lightcal`), so anyone with access to your Windows profile can read them. See the [privacy policy](https://koona.app/lightcal/privacy) and [required features](docs/features.md).
 
 ## Documentation
 
