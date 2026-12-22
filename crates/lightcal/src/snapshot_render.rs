@@ -101,7 +101,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         storage_issue: None,
         decrypt_failures_in_process: 0,
         storage_start_over: Default::default(),
-        pending_legacy_confirm: None,
+        pending_legacy_confirms: Vec::new(),
         pending_legacy_add_choice: None,
         ics_feed_errors: Default::default(),
         thanks_store: None,
@@ -1207,7 +1207,7 @@ fn render_settings_snapshots(
         ctrl.storage_issue = None;
         ctrl.decrypt_failures_in_process = 0;
         ctrl.storage_start_over = Default::default();
-        ctrl.pending_legacy_confirm = None;
+        ctrl.pending_legacy_confirms.clear();
         ctrl.pending_legacy_add_choice = None;
         ctrl.ics_feed_errors.clear();
         ctrl.connection_busy = false;

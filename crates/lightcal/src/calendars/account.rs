@@ -35,6 +35,8 @@ pub struct LoadedAccount {
     pub state: AccountState,
     pub error: String,
     pub skipped: usize,
+    /// The account's calendar list was received, so a calendar missing from it is really gone.
+    pub calendars_listed: bool,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
 }

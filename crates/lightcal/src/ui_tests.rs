@@ -299,7 +299,7 @@ fn controller(dir: &std::path::Path) -> AppController {
         storage_issue: None,
         decrypt_failures_in_process: 0,
         storage_start_over: Default::default(),
-        pending_legacy_confirm: None,
+        pending_legacy_confirms: Vec::new(),
         pending_legacy_add_choice: None,
         ics_feed_errors: Default::default(),
         thanks_store: None,
@@ -568,6 +568,7 @@ fn expired_google_account_restores_saved_reconnect_configuration() {
                 state: lightcal::calendars::account::AccountState::NeedsSignIn,
                 error: String::new(),
                 skipped: 0,
+                calendars_listed: true,
                 client_id: Some("1234567890-fixture.apps.googleusercontent.com".into()),
                 client_secret: Some("fixture-desktop-secret".into()),
             }],
@@ -3822,6 +3823,7 @@ fn account_cards_route_microsoft_google_and_per_feed_ics_errors_to_their_own_car
                     },
                     error: "Microsoft Graph events failed: HTTP 504".into(),
                     skipped: 0,
+                    calendars_listed: true,
                     client_id: None,
                     client_secret: None,
                 },
@@ -3835,6 +3837,7 @@ fn account_cards_route_microsoft_google_and_per_feed_ics_errors_to_their_own_car
                     },
                     error: "Google calendar events failed: HTTP 503".into(),
                     skipped: 2,
+                    calendars_listed: true,
                     client_id: None,
                     client_secret: None,
                 },
@@ -4755,6 +4758,7 @@ fn keep_on_legacy_card_prunes_missing_calendars_once_only() {
                 },
                 error: String::new(),
                 skipped: 0,
+                calendars_listed: true,
                 client_id: None,
                 client_secret: None,
             }],
@@ -4795,6 +4799,7 @@ fn keep_on_legacy_card_prunes_missing_calendars_once_only() {
                 },
                 error: String::new(),
                 skipped: 0,
+                calendars_listed: true,
                 client_id: None,
                 client_secret: None,
             }],
@@ -5124,5 +5129,149 @@ fn account_card_menu_stays_mounted_while_provider_loading() {
     assert!(card.can_reconnect);
     assert!(card.can_disconnect);
     ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn card_menu_turns_off_native_calendars_and_reloads_after_bulk_changes() {
+    let platform = HeadlessPlatform::new();
+    let _ = slint::platform::set_platform(Box::new(platform));
+    let ui = AppWindow::new().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-card-menu-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    let mut ctrl = controller(&dir);
+    ctrl.prefs.windows_calendars_enabled = true;
+    let source = |id: &str| calendar_core::CalendarSource {
+        id: id.into(),
+        name: id.into(),
+        account_label: String::new(),
+        color_hex: "#3B82C4".into(),
+    };
+    ctrl.provider.sources = vec![
+        source("google:1111aaaa:a"),
+        source("google:1111aaaa:b"),
+        source("google:2222bbbb:other"),
+    ];
+    // A busy connection defers the reload, so the test sees the request without a worker.
+    ctrl.connection_busy = true;
+    let ctrl = Rc::new(RefCell::new(ctrl));
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = Some(Rc::downgrade(&ctrl)));
+    crate::wire_account_card_sources(&ui, true);
+    crate::take_pending_reload();
+
+    ui.invoke_bulk_toggle_account_sources("account:google:1111aaaa".into(), true);
+    assert!(crate::take_pending_reload(), "Show all must load events");
+    {
+        let c = ctrl.borrow();
+        let selected = &c.prefs.selected_calendar_ids;
+        assert!(selected.contains("google:1111aaaa:a"));
+        assert!(selected.contains("google:1111aaaa:b"));
+        assert!(!selected.contains("google:2222bbbb:other"));
+    }
+
+    ui.invoke_disconnect_account("windows".into());
+    assert!(crate::take_pending_reload());
+    assert!(!ctrl.borrow().prefs.windows_calendars_enabled);
+    assert!(
+        !ctrl
+            .borrow()
+            .store
+            .load()
+            .preferences
+            .windows_calendars_enabled
+    );
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_calendar_list_after_keep_leaves_the_selection_for_the_next_load() {
+    use lightcal::calendars::account::{AccountState, LoadedAccount};
+    use lightcal::secure_store::RefreshProvider;
+    let platform = HeadlessPlatform::new();
+    let _ = slint::platform::set_platform(Box::new(platform));
+    let ui = AppWindow::new().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-failed-list-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    let loaded = |calendars_listed: bool| LoadedAccount {
+        provider: RefreshProvider::Microsoft,
+        key: "legacy".into(),
+        account_id: Some("ms-1".into()),
+        label: None,
+        state: AccountState::Connected { label: None },
+        error: String::new(),
+        skipped: 0,
+        calendars_listed,
+        client_id: None,
+        client_secret: None,
+    };
+    let mut ctrl = controller(&dir);
+    ctrl.prefs
+        .selected_calendar_ids
+        .insert("graph:legacy:work".into());
+    let mut entry = crate::accounts_ui::AccountEntry::from_loaded(loaded(true), None);
+    entry.prune_missing_once = true;
+    ctrl.accounts = vec![entry];
+    let ctrl = Rc::new(RefCell::new(ctrl));
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = Some(Rc::downgrade(&ctrl)));
+    let load = |calendars_listed: bool| {
+        apply_loaded_provider(
+            lightcal::calendars::CalendarLoad {
+                snapshot: ProviderSnapshot {
+                    status: lightcal::platform::ProviderStatus::NoCalendars,
+                    sources: Vec::new(),
+                    occurrences: Vec::new(),
+                },
+                accounts: vec![loaded(calendars_listed)],
+                ics_feed_errors: Default::default(),
+                storage_issue: None,
+            },
+            ui.as_weak(),
+        );
+        let c = ctrl.borrow();
+        (
+            c.prefs.selected_calendar_ids.contains("graph:legacy:work"),
+            c.accounts[0].prune_missing_once,
+        )
+    };
+    assert_eq!(load(false), (true, true));
+    assert_eq!(load(true), (false, false));
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn each_card_keeps_its_own_pending_sign_in() {
+    use lightcal::secure_store::RefreshProvider::{Google, Microsoft};
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-pending-confirm-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    let mut ctrl = controller(&dir);
+    let pending = |provider, token: &str| crate::accounts_ui::PendingLegacyConfirm {
+        provider,
+        key: "legacy".into(),
+        refresh_token: token.into(),
+        client_id: None,
+        client_secret: None,
+        account_id: "id".into(),
+        label: None,
+    };
+    ctrl.set_pending_confirm(pending(Google, "google-old"));
+    ctrl.set_pending_confirm(pending(Microsoft, "outlook"));
+    ctrl.set_pending_confirm(pending(Google, "google-new"));
+    let token = |c: &AppController, provider| {
+        c.pending_confirm(provider, "legacy")
+            .map(|p| p.refresh_token.clone())
+    };
+    assert_eq!(token(&ctrl, Google).as_deref(), Some("google-new"));
+    assert_eq!(token(&ctrl, Microsoft).as_deref(), Some("outlook"));
+    ctrl.clear_pending_confirm(Google, "legacy");
+    assert_eq!(token(&ctrl, Google), None);
+    assert_eq!(token(&ctrl, Microsoft).as_deref(), Some("outlook"));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -225,6 +225,7 @@ pub fn query(
         };
         let mut error_msg = String::new();
         let mut skipped = 0;
+        let mut calendars_listed = false;
         let mut resolved_account_id = stored.account_id.clone();
         let mut resolved_label = stored.label.clone();
         match microsoft::query(
@@ -237,6 +238,7 @@ pub fn query(
             locale,
         ) {
             Ok(data) => {
+                calendars_listed = true;
                 skipped = data.skipped;
                 if let Some(identity) = data.discovered_identity {
                     if stored.account_id.is_none()
@@ -277,6 +279,7 @@ pub fn query(
             state,
             error: error_msg,
             skipped,
+            calendars_listed,
             client_id: stored.client_id.clone(),
             client_secret: None,
         });
@@ -288,6 +291,7 @@ pub fn query(
         };
         let mut error_msg = String::new();
         let mut skipped = 0;
+        let mut calendars_listed = false;
         let mut resolved_account_id = stored.account_id.clone();
         let mut resolved_label = stored.label.clone();
         match google::query(
@@ -299,6 +303,7 @@ pub fn query(
             &store,
         ) {
             Ok(data) => {
+                calendars_listed = !data.needs_signin;
                 if data.needs_signin {
                     state = AccountState::NeedsSignIn;
                 } else {
@@ -350,6 +355,7 @@ pub fn query(
             state,
             error: error_msg,
             skipped,
+            calendars_listed,
             client_id: stored.client_id.clone(),
             client_secret: stored.client_secret.clone(),
         });
