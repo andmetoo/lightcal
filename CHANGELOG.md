@@ -2,6 +2,22 @@
 
 All notable changes to Lightcal starting with `1.4.0` are documented in this file. Earlier releases through `v1.3.4` are listed on [GitHub Releases](https://github.com/andmetoo/lightcal/releases).
 
+## [1.5.0] - 2026-12-22
+
+### Added
+
+- **Several Google and Outlook accounts at once (`#54`, `#97`, [ADR 0018](docs/decisions/0018-multiple-accounts.md)):**
+  - Connect up to five Google and five Outlook accounts. Each has its own card in **Settings › Accounts** with its calendars, **Show all** / **Hide all**, **Sign in again** and **Disconnect**.
+  - With three or more connected cards, calendar lists start collapsed; warnings stay visible.
+  - Event details show the account address when two or more accounts share a provider.
+  - Existing accounts and selected calendars carry over. The previous credentials file or Keychain item is left in place.
+  - If saved connections cannot be read, Settings explains why and offers **Try now** or **Start over**.
+
+### Changed
+
+- One **Refresh** button above the account cards replaces the per-card buttons.
+- Updated dependencies, including `tray-icon` 0.28, `ureq` 3.6 and `windows-sys` 0.101.
+
 ## [1.4.0] - 2026-12-09
 
 ### Added

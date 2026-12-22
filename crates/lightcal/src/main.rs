@@ -182,7 +182,8 @@ pub(crate) struct AppController {
     /// Process-local count of DPAPI/Keychain decryption failures (1st: Try now; 2nd+: Start over).
     pub(crate) decrypt_failures_in_process: u32,
     pub(crate) storage_start_over: StorageStartOver,
-    pub(crate) pending_legacy_confirm: Option<PendingLegacyConfirm>,
+    /// Sign-ins waiting for Keep / Cancel, at most one per card.
+    pub(crate) pending_legacy_confirms: Vec<PendingLegacyConfirm>,
     pub(crate) pending_legacy_add_choice: Option<RefreshProvider>,
     pub(crate) ics_feed_errors: std::collections::BTreeMap<String, String>,
     /// Persistent one-time state for the Thank-You dialog; `None` in demo mode, snapshots, and ordinary tests.
@@ -722,9 +723,36 @@ impl AppController {
         if !id.starts_with("win:") && !id.starts_with("mac:") {
             return false;
         }
+        self.turn_off_native_calendars();
+        true
+    }
+
+    /// Disconnects the Windows or macOS calendar store as a whole.
+    fn turn_off_native_calendars(&mut self) {
         self.prefs.windows_calendars_enabled = false;
         self.persist();
-        true
+    }
+
+    /// The sign-in waiting for Keep / Cancel on this card, if any.
+    fn pending_confirm(
+        &self,
+        provider: RefreshProvider,
+        key: &str,
+    ) -> Option<&PendingLegacyConfirm> {
+        self.pending_legacy_confirms
+            .iter()
+            .find(|p| p.provider == provider && p.key == key)
+    }
+
+    /// Replaces only this card's waiting sign-in; another card may have its own question open.
+    fn set_pending_confirm(&mut self, pending: PendingLegacyConfirm) {
+        self.clear_pending_confirm(pending.provider, &pending.key);
+        self.pending_legacy_confirms.push(pending);
+    }
+
+    fn clear_pending_confirm(&mut self, provider: RefreshProvider, key: &str) {
+        self.pending_legacy_confirms
+            .retain(|p| !(p.provider == provider && p.key == key));
     }
 
     /// Shows Settings on `tab`.
@@ -943,6 +971,75 @@ fn start_provider_reconnect(
         },
         use_synthetic,
     );
+}
+
+/// Account card menu: Show all / Hide all, and Disconnect / Turn off.
+fn wire_account_card_sources(ui: &AppWindow, use_synthetic: bool) {
+    {
+        let weak = ui.as_weak();
+        ui.on_bulk_toggle_account_sources(move |card_id, select_all| {
+            with_active_controller(&weak, |c, w| {
+                let ids: Vec<String> = if card_id == "windows" {
+                    c.provider
+                        .sources
+                        .iter()
+                        .filter(|s| {
+                            s.id != lightcal::local_events::SOURCE_ID
+                                && !s.id.starts_with("google:")
+                                && !s.id.starts_with("graph:")
+                                && !s.id.starts_with("ics:")
+                        })
+                        .map(|s| s.id.clone())
+                        .collect()
+                } else if let Some((provider, key)) = parse_account_card_id(card_id.as_str()) {
+                    let prefix = provider.calendar_key_prefix(key);
+                    c.provider
+                        .sources
+                        .iter()
+                        .filter(|s| s.id.starts_with(&prefix))
+                        .map(|s| s.id.clone())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                c.set_calendars_shown(ids, select_all);
+                c.sync_to_ui(w);
+            });
+            // Providers download events for selected calendars only.
+            request_visible_calendars(weak.clone(), use_synthetic);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_disconnect_account(move |card_id| {
+            if card_id == "windows" {
+                with_active_controller(&weak, |c, w| {
+                    c.turn_off_native_calendars();
+                    c.sync_to_ui(w);
+                });
+                request_visible_calendars(weak.clone(), use_synthetic);
+                return;
+            }
+            if let Some((provider, key)) = parse_account_card_id(card_id.as_str()) {
+                run_calendar_action(
+                    weak.clone(),
+                    CalendarAction::DisconnectAccount {
+                        provider,
+                        key: key.to_string(),
+                    },
+                    use_synthetic,
+                );
+                return;
+            }
+            if card_id.starts_with("ics:") {
+                run_calendar_action(
+                    weak.clone(),
+                    CalendarAction::RemoveIcs(card_id.to_string()),
+                    use_synthetic,
+                );
+            }
+        });
+    }
 }
 
 fn wire_outlook_sign_in(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>, use_synthetic: bool) {
@@ -2284,6 +2381,19 @@ impl AppController {
         self.demo_shown.remove(&id);
         if !self.prefs.selected_calendar_ids.remove(&id) {
             self.prefs.selected_calendar_ids.insert(id);
+        }
+        self.persist();
+    }
+
+    /// Shows or hides several calendars at once and saves the choice as the user's.
+    fn set_calendars_shown(&mut self, ids: Vec<String>, shown: bool) {
+        for id in ids {
+            self.demo_shown.remove(&id);
+            if shown {
+                self.prefs.selected_calendar_ids.insert(id);
+            } else {
+                self.prefs.selected_calendar_ids.remove(&id);
+            }
         }
         self.persist();
     }
@@ -3902,6 +4012,7 @@ fn apply_loaded_provider(data: lightcal::calendars::CalendarLoad, ui_weak: slint
             let prev = previous
                 .iter()
                 .find(|p| p.provider == loaded.provider && p.key == loaded.key);
+            let calendars_listed = loaded.calendars_listed;
             let mut entry = AccountEntry::from_loaded(loaded, prev);
             if entry.skipped > 0 {
                 let skipped_note = if entry.provider == RefreshProvider::Google {
@@ -3917,8 +4028,10 @@ fn apply_loaded_provider(data: lightcal::calendars::CalendarLoad, ui_weak: slint
                     };
                 }
             }
-            // One-time prune after Keep on an ID-less legacy card (ADR 0018).
+            // One-time prune after Keep on an ID-less legacy card (ADR 0018). It waits for a
+            // received calendar list: Outlook can be Connected while that request failed.
             if entry.prune_missing_once
+                && calendars_listed
                 && matches!(
                     entry.state,
                     lightcal::calendars::account::AccountState::Connected { .. }
@@ -4951,7 +5064,7 @@ fn run_calendar_action(ui_weak: slint::Weak<AppWindow>, action: CalendarAction, 
                                     acc.inline_notice =
                                         Some(CardInlineNotice::LegacyConfirm { address });
                                 }
-                                ctrl.pending_legacy_confirm = Some(pending);
+                                ctrl.set_pending_confirm(pending);
                             }
                             ActionOutcome::LegacyKept {
                                 provider,
@@ -4959,7 +5072,7 @@ fn run_calendar_action(ui_weak: slint::Weak<AppWindow>, action: CalendarAction, 
                                 account_id,
                                 label,
                             } => {
-                                ctrl.pending_legacy_confirm = None;
+                                ctrl.clear_pending_confirm(provider, &key);
                                 if let Some(acc) = ctrl
                                     .accounts
                                     .iter_mut()
@@ -4978,6 +5091,7 @@ fn run_calendar_action(ui_weak: slint::Weak<AppWindow>, action: CalendarAction, 
                                 } else if let Some((provider, key)) = parse_prefix_owner(&prefix) {
                                     ctrl.accounts
                                         .retain(|a| !(a.provider == provider && a.key == key));
+                                    ctrl.clear_pending_confirm(provider, key);
                                 }
                                 ctrl.prefs
                                     .selected_calendar_ids
@@ -5494,7 +5608,7 @@ fn main() {
         storage_issue: None,
         decrypt_failures_in_process: 0,
         storage_start_over: StorageStartOver::Idle,
-        pending_legacy_confirm: None,
+        pending_legacy_confirms: Vec::new(),
         pending_legacy_add_choice: None,
         ics_feed_errors: Default::default(),
         thanks_store: (!use_synthetic).then(|| lightcal::thanks::ThanksStore::new(&local_dir)),
@@ -6326,7 +6440,7 @@ fn main() {
             let key = key.to_string();
             let action = {
                 let mut c = ctrl.borrow_mut();
-                let pending_legacy = c.pending_legacy_confirm.clone();
+                let pending_legacy = c.pending_confirm(provider, &key).cloned();
                 let Some(acc) = c
                     .accounts
                     .iter_mut()
@@ -6343,9 +6457,7 @@ fn main() {
                         return;
                     }
                     Some(CardInlineNotice::LegacyConfirm { .. }) => {
-                        if let Some(pending) =
-                            pending_legacy.filter(|p| p.provider == provider && p.key == key)
-                        {
+                        if let Some(pending) = pending_legacy {
                             Some(CalendarAction::ConfirmLegacyKeep(pending))
                         } else {
                             acc.inline_notice = None;
@@ -6383,12 +6495,7 @@ fn main() {
                         Some(CardInlineNotice::LegacyConfirm { .. })
                     ) {
                         acc.inline_notice = None;
-                        if c.pending_legacy_confirm
-                            .as_ref()
-                            .is_some_and(|p| p.provider == provider && p.key == key)
-                        {
-                            c.pending_legacy_confirm = None;
-                        }
+                        c.clear_pending_confirm(provider, &key);
                     }
                 }
                 c.sync_to_ui(w);
@@ -6405,81 +6512,7 @@ fn main() {
             start_provider_reconnect(&weak, &ctrl, provider, key.to_string(), use_synthetic);
         });
     }
-    {
-        let weak = ui.as_weak();
-        ui.on_bulk_toggle_account_sources(move |card_id, select_all| {
-            with_active_controller(&weak, |c, w| {
-                let ids: Vec<String> = if card_id == "windows" {
-                    c.provider
-                        .sources
-                        .iter()
-                        .filter(|s| {
-                            s.id != lightcal::local_events::SOURCE_ID
-                                && !s.id.starts_with("google:")
-                                && !s.id.starts_with("graph:")
-                                && !s.id.starts_with("ics:")
-                        })
-                        .map(|s| s.id.clone())
-                        .collect()
-                } else if let Some((provider, key)) = parse_account_card_id(card_id.as_str()) {
-                    let prefix = provider.calendar_key_prefix(key);
-                    c.provider
-                        .sources
-                        .iter()
-                        .filter(|s| s.id.starts_with(&prefix))
-                        .map(|s| s.id.clone())
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                for id in ids {
-                    if select_all {
-                        c.prefs.selected_calendar_ids.insert(id);
-                    } else {
-                        c.prefs.selected_calendar_ids.remove(&id);
-                    }
-                }
-                c.persist();
-                c.sync_to_ui(w);
-            });
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        ui.on_disconnect_account(move |card_id| {
-            if card_id == "windows" {
-                let mut native = false;
-                with_active_controller(&weak, |c, w| {
-                    native = c.disconnect_native_source("windows");
-                    if native {
-                        c.sync_to_ui(w);
-                    }
-                });
-                if native {
-                    request_visible_calendars(weak.clone(), use_synthetic);
-                }
-                return;
-            }
-            if let Some((provider, key)) = parse_account_card_id(card_id.as_str()) {
-                run_calendar_action(
-                    weak.clone(),
-                    CalendarAction::DisconnectAccount {
-                        provider,
-                        key: key.to_string(),
-                    },
-                    use_synthetic,
-                );
-                return;
-            }
-            if card_id.starts_with("ics:") {
-                run_calendar_action(
-                    weak.clone(),
-                    CalendarAction::RemoveIcs(card_id.to_string()),
-                    use_synthetic,
-                );
-            }
-        });
-    }
+    wire_account_card_sources(&ui, use_synthetic);
     {
         let ctrl = Rc::clone(&ctrl);
         let weak = ui.as_weak();
