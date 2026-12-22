@@ -608,70 +608,51 @@ const ZH_HANS_MULTI: MultiAccountText = MultiAccountText {
 mod tests {
     use super::*;
 
+    fn translated_entries(t: &MultiAccountText) -> [&'static str; 25] {
+        [
+            t.show_all,
+            t.hide_all,
+            t.sign_in_again,
+            t.refresh_all,
+            t.limit_reached,
+            t.already_connected_updated,
+            t.different_account_chosen,
+            t.already_on_another_card,
+            t.calendar_request_failed,
+            t.no_calendar_to_read,
+            t.legacy_confirm_card,
+            t.keep,
+            t.try_now,
+            t.start_over,
+            t.show_in_folder,
+            t.reconnect,
+            t.add_another,
+            t.storage_read_failed_head,
+            t.storage_decrypt_1_head,
+            t.storage_decrypt_2_head,
+            t.storage_corrupt_head,
+            t.storage_pending_head,
+            t.storage_confirm_head,
+            t.storage_done_head,
+            t.local_still_works_note,
+        ]
+    }
+
     #[test]
     fn multi_account_copy_covers_all_ten_locales_with_placeholders() {
+        let english = translated_entries(&EN_MULTI);
         for locale in LocaleCode::ALL {
             let t = multi_account_text(locale);
-            for (field, value) in [
-                ("show_all", t.show_all),
-                ("hide_all", t.hide_all),
-                ("sign_in_again", t.sign_in_again),
-                ("refresh_all", t.refresh_all),
-                ("limit_reached", t.limit_reached),
-                ("already_connected_updated", t.already_connected_updated),
-                ("different_account_chosen", t.different_account_chosen),
-                ("already_on_another_card", t.already_on_another_card),
-                ("calendar_request_failed", t.calendar_request_failed),
-                ("no_calendar_to_read", t.no_calendar_to_read),
-                ("legacy_confirm_card", t.legacy_confirm_card),
-                ("keep", t.keep),
-                ("try_now", t.try_now),
-                ("start_over", t.start_over),
-                ("show_in_folder", t.show_in_folder),
-                ("reconnect", t.reconnect),
-                ("add_another", t.add_another),
-                ("storage_read_failed_head", t.storage_read_failed_head),
-                ("storage_decrypt_1_head", t.storage_decrypt_1_head),
-                ("storage_decrypt_2_head", t.storage_decrypt_2_head),
-                ("storage_corrupt_head", t.storage_corrupt_head),
-                ("storage_pending_head", t.storage_pending_head),
-                ("storage_confirm_head", t.storage_confirm_head),
-                ("storage_done_head", t.storage_done_head),
-                ("local_still_works_note", t.local_still_works_note),
-            ] {
-                assert!(!value.trim().is_empty(), "{locale:?}.{field} empty");
-                if locale != LocaleCode::En && !matches!(field, "ok") {
-                    assert_ne!(
-                        value,
-                        match field {
-                            "show_all" => EN_MULTI.show_all,
-                            "hide_all" => EN_MULTI.hide_all,
-                            "sign_in_again" => EN_MULTI.sign_in_again,
-                            "refresh_all" => EN_MULTI.refresh_all,
-                            "limit_reached" => EN_MULTI.limit_reached,
-                            "already_connected_updated" => EN_MULTI.already_connected_updated,
-                            "different_account_chosen" => EN_MULTI.different_account_chosen,
-                            "already_on_another_card" => EN_MULTI.already_on_another_card,
-                            "calendar_request_failed" => EN_MULTI.calendar_request_failed,
-                            "no_calendar_to_read" => EN_MULTI.no_calendar_to_read,
-                            "legacy_confirm_card" => EN_MULTI.legacy_confirm_card,
-                            "keep" => EN_MULTI.keep,
-                            "try_now" => EN_MULTI.try_now,
-                            "start_over" => EN_MULTI.start_over,
-                            "show_in_folder" => EN_MULTI.show_in_folder,
-                            "reconnect" => EN_MULTI.reconnect,
-                            "add_another" => EN_MULTI.add_another,
-                            "storage_read_failed_head" => EN_MULTI.storage_read_failed_head,
-                            "storage_decrypt_1_head" => EN_MULTI.storage_decrypt_1_head,
-                            "storage_decrypt_2_head" => EN_MULTI.storage_decrypt_2_head,
-                            "storage_corrupt_head" => EN_MULTI.storage_corrupt_head,
-                            "storage_pending_head" => EN_MULTI.storage_pending_head,
-                            "storage_confirm_head" => EN_MULTI.storage_confirm_head,
-                            "storage_done_head" => EN_MULTI.storage_done_head,
-                            "local_still_works_note" => EN_MULTI.local_still_works_note,
-                            _ => "",
-                        },
-                        "{locale:?}.{field} left untranslated"
+            let entries = translated_entries(t);
+            for (index, &value) in entries.iter().enumerate() {
+                assert!(
+                    !value.trim().is_empty(),
+                    "empty translation at index {index} for {locale:?}"
+                );
+                if locale != LocaleCode::En {
+                    assert!(
+                        value != english[index],
+                        "untranslated entry at index {index} for {locale:?}"
                     );
                 }
             }
