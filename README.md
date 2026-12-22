@@ -87,6 +87,7 @@ Lightcal is free and open source. If it is useful to you, you can [sponsor its d
 ## Mentions
 
 <a href="https://origintech.live/products/lightcal"><img src="https://origintech.live/badge.svg" alt="Lightcal — featured on Origin Tech" width="200" height="44"></a>
+<a href="https://ownili.com/apps/lightcal-tray-calendar"><img src="assets/readme/ownili-badge.png" alt="Lightcal — listed on Ownili" width="118" height="44"></a>
 
 ## License
 
