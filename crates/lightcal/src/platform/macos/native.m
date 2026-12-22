@@ -1348,21 +1348,23 @@ void lc_free(char *value) {
     free(value);
 }
 
-// OAuth credentials live in this app's generic-password item, never preferences.
+// OAuth credentials live in this app's generic-password items, never preferences.
 // These blocking Keychain operations are called only by provider workers.
-static NSDictionary *credentialQuery(void) {
+static NSDictionary *credentialQueryForSlot(NSString *account) {
     return @{
         (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: @"app.koona.lightcal.accounts",
-        (__bridge id)kSecAttrAccount: @"default",
+        (__bridge id)kSecAttrAccount: account,
         (__bridge id)kSecAttrSynchronizable: @NO,
     };
 }
 
-int lc_credentials_read(char **output) {
+int lc_credentials_read_slot(const char *slot, char **output) {
     @autoreleasepool {
         *output = NULL;
-        NSMutableDictionary *query = [credentialQuery() mutableCopy];
+        NSString *account = slot ? [NSString stringWithUTF8String:slot] : @"default";
+        if (!account) return errSecParam;
+        NSMutableDictionary *query = [credentialQueryForSlot(account) mutableCopy];
         query[(__bridge id)kSecReturnData] = @YES;
         query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
         CFTypeRef result = NULL;
@@ -1380,9 +1382,11 @@ int lc_credentials_read(char **output) {
     }
 }
 
-int lc_credentials_write(const char *json, bool remove) {
+int lc_credentials_write_slot(const char *slot, const char *json, bool remove) {
     @autoreleasepool {
-        NSDictionary *query = credentialQuery();
+        NSString *account = slot ? [NSString stringWithUTF8String:slot] : @"default";
+        if (!account) return errSecParam;
+        NSDictionary *query = credentialQueryForSlot(account);
         if (remove) {
             OSStatus code = SecItemDelete((__bridge CFDictionaryRef)query);
             return code == errSecItemNotFound ? 0 : code;
@@ -1401,4 +1405,12 @@ int lc_credentials_write(const char *json, bool remove) {
         }
         return code;
     }
+}
+
+int lc_credentials_read(char **output) {
+    return lc_credentials_read_slot("default", output);
+}
+
+int lc_credentials_write(const char *json, bool remove) {
+    return lc_credentials_write_slot("default", json, remove);
 }

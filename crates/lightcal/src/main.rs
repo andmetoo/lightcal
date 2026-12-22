@@ -25,6 +25,7 @@ use lightcal::preferences::{
     CalendarDecoration as PrefCalendarDecoration, DateSize, LocaleCode, Preferences,
     PreferencesStore, ThemePreference, TrayIconMode,
 };
+mod accounts_ui;
 mod calendar_view;
 mod event_colors;
 mod hover_follow;
@@ -35,18 +36,35 @@ mod native_smoke;
 mod snapshot_render;
 #[cfg(test)]
 mod ui_tests;
+use accounts_ui::{
+    build_legacy_add_prompt, build_storage_card, parse_account_card_id, resolve_card_collapsed,
+    sources_for_account, AccountEntry, CardInlineNotice, PendingLegacyConfirm, StorageStartOver,
+};
 use event_colors::mark_color;
 use snapshot_render::render_snapshots_to_dir;
 
+use lightcal::secure_store::RefreshProvider;
 use lightcal::updater::{is_allowed_external_link, UpdateCheckState};
 static SIGN_IN_GATE: lightcal::calendars::sign_in::SignInGate =
     lightcal::calendars::sign_in::SignInGate::new();
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ActiveSignIn {
     None,
-    Microsoft,
-    Google,
+    Add(RefreshProvider),
+    Reconnect {
+        provider: RefreshProvider,
+        key: String,
+    },
+}
+
+impl ActiveSignIn {
+    pub(crate) fn provider(&self) -> Option<RefreshProvider> {
+        match self {
+            Self::None => None,
+            Self::Add(p) | Self::Reconnect { provider: p, .. } => Some(*p),
+        }
+    }
 }
 #[cfg(not(target_os = "macos"))]
 use slint::PhysicalPosition;
@@ -128,12 +146,16 @@ pub(crate) struct AppController {
     pub(crate) provider_request: u64,
     pub(crate) connection_busy: bool,
     pub(crate) connection_message: lightcal::i18n::CalendarError,
+    pub(crate) connection_retryable: bool,
     /// Preferences recovery warning; shown on the General tab until dismissed.
     pub(crate) startup_warning: String,
-    pub(crate) microsoft_account: lightcal::calendars::account::MicrosoftAccountState,
+    /// Connected Outlook and Google accounts in list order (ADR 0018).
+    pub(crate) accounts: Vec<AccountEntry>,
     pub(crate) provider_loading: bool,
-    /// Account state to restore if a load ends without a successful result.
-    pub(crate) account_before_check: Option<lightcal::calendars::account::MicrosoftAccountState>,
+    /// Account list saved while a load checks them so cards do not flicker.
+    pub(crate) accounts_before_check: Option<Vec<AccountEntry>>,
+    /// Manual expand/collapse choices keyed by card ID (`account:outlook:{key}`, `account:google:{key}`, `ics:{id}`, `windows`).
+    pub(crate) card_expanded: std::collections::BTreeMap<String, bool>,
     pub(crate) install_busy: bool,
     pub(crate) install_status: String,
     pub(crate) startup_mgr: StartupManager,
@@ -155,17 +177,13 @@ pub(crate) struct AppController {
     pub(crate) ics_dialog_open: bool,
     pub(crate) sign_in_cancelled: bool,
     pub(crate) active_sign_in: ActiveSignIn,
-    pub(crate) held_microsoft: lightcal::calendars::account::MicrosoftAccountState,
-    pub(crate) held_google_connected: bool,
-    pub(crate) held_google_needs_signin: bool,
-    pub(crate) held_google_label: String,
-    pub(crate) held_google_error: String,
-    pub(crate) held_microsoft_error: String,
-    pub(crate) google_connected: bool,
-    pub(crate) google_needs_signin: bool,
-    pub(crate) google_label: String,
-    pub(crate) google_error: String,
-    pub(crate) microsoft_error: String,
+    pub(crate) held_account: Option<AccountEntry>,
+    pub(crate) storage_issue: Option<lightcal::calendars::StorageIssue>,
+    /// Process-local count of DPAPI/Keychain decryption failures (1st: Try now; 2nd+: Start over).
+    pub(crate) decrypt_failures_in_process: u32,
+    pub(crate) storage_start_over: StorageStartOver,
+    pub(crate) pending_legacy_confirm: Option<PendingLegacyConfirm>,
+    pub(crate) pending_legacy_add_choice: Option<RefreshProvider>,
     pub(crate) ics_feed_errors: std::collections::BTreeMap<String, String>,
     /// Persistent one-time state for the Thank-You dialog; `None` in demo mode, snapshots, and ordinary tests.
     pub(crate) thanks_store: Option<lightcal::thanks::ThanksStore>,
@@ -752,24 +770,191 @@ fn wire_startup_setting(
     });
 }
 
+fn start_provider_add(
+    weak: &slint::Weak<AppWindow>,
+    ctrl: &Rc<RefCell<AppController>>,
+    provider: RefreshProvider,
+    use_synthetic: bool,
+    bypass_legacy_prompt: bool,
+) {
+    let (count, has_expired_legacy, client_id, client_secret, storage_blocked) = {
+        let c = ctrl.borrow();
+        let count = c.accounts.iter().filter(|a| a.provider == provider).count();
+        let has_expired_legacy = c
+            .accounts
+            .iter()
+            .any(|a| a.provider == provider && a.is_expired_without_id());
+        let (cid, csec) = match provider {
+            RefreshProvider::Microsoft => (c.prefs.microsoft_client_id.clone(), String::new()),
+            RefreshProvider::Google => (
+                c.prefs.google_client_id.clone(),
+                c.prefs.google_client_secret.clone(),
+            ),
+        };
+        (
+            count,
+            has_expired_legacy,
+            cid,
+            csec,
+            c.storage_issue.is_some(),
+        )
+    };
+    if storage_blocked {
+        return;
+    }
+    if count >= lightcal::calendars::MAX_ACCOUNTS_PER_PROVIDER {
+        with_active_controller(weak, |c, w| {
+            c.connection_message = lightcal::i18n::CalendarFailure::AccountLimit.into();
+            c.connection_retryable = false;
+            c.sync_to_ui(w);
+        });
+        return;
+    }
+    if !bypass_legacy_prompt && has_expired_legacy {
+        with_active_controller(weak, |c, w| {
+            c.pending_legacy_add_choice = Some(provider);
+            c.add_account_open = true;
+            c.sync_to_ui(w);
+        });
+        return;
+    }
+    match provider {
+        RefreshProvider::Microsoft => {
+            if !lightcal::calendars::microsoft::valid_client_id(&client_id) {
+                with_active_controller(weak, |c, w| {
+                    c.add_account_open = false;
+                    c.connection_message =
+                        lightcal::i18n::CalendarFailure::OutlookNotConfigured.into();
+                    c.connection_retryable = false;
+                    c.sync_to_ui(w);
+                });
+                return;
+            }
+        }
+        RefreshProvider::Google => {
+            if !lightcal::calendars::google::valid_client_id(&client_id)
+                || !lightcal::calendars::google::valid_client_secret(&client_secret)
+            {
+                with_active_controller(weak, |c, w| {
+                    c.add_account_open = false;
+                    c.connection_message =
+                        if lightcal::calendars::google::valid_client_id(&client_id) {
+                            lightcal::i18n::CalendarFailure::GoogleSecretMissing
+                        } else {
+                            lightcal::i18n::CalendarFailure::GoogleNotConfigured
+                        }
+                        .into();
+                    c.connection_retryable = false;
+                    c.sync_to_ui(w);
+                });
+                return;
+            }
+        }
+    }
+    with_active_controller(weak, |c, _| {
+        c.pending_legacy_add_choice = None;
+    });
+    run_calendar_action(
+        weak.clone(),
+        CalendarAction::AddAccount {
+            provider,
+            client_id,
+            client_secret,
+        },
+        use_synthetic,
+    );
+}
+
+fn start_provider_reconnect(
+    weak: &slint::Weak<AppWindow>,
+    ctrl: &Rc<RefCell<AppController>>,
+    provider: RefreshProvider,
+    key: String,
+    use_synthetic: bool,
+) {
+    let (client_id, client_secret, storage_blocked) = {
+        let c = ctrl.borrow();
+        let existing = c
+            .accounts
+            .iter()
+            .find(|a| a.provider == provider && a.key == key);
+        let (cid, csec) = match provider {
+            RefreshProvider::Microsoft => (
+                existing
+                    .and_then(|a| a.client_id.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| c.prefs.microsoft_client_id.clone()),
+                String::new(),
+            ),
+            RefreshProvider::Google => (
+                existing
+                    .and_then(|a| a.client_id.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| c.prefs.google_client_id.clone()),
+                existing
+                    .and_then(|a| a.client_secret.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| c.prefs.google_client_secret.clone()),
+            ),
+        };
+        (cid, csec, c.storage_issue.is_some())
+    };
+    if storage_blocked {
+        return;
+    }
+    match provider {
+        RefreshProvider::Microsoft => {
+            if !lightcal::calendars::microsoft::valid_client_id(&client_id) {
+                with_active_controller(weak, |c, w| {
+                    c.connection_message =
+                        lightcal::i18n::CalendarFailure::OutlookNotConfigured.into();
+                    c.connection_retryable = false;
+                    c.sync_to_ui(w);
+                });
+                return;
+            }
+        }
+        RefreshProvider::Google => {
+            if !lightcal::calendars::google::valid_client_id(&client_id)
+                || !lightcal::calendars::google::valid_client_secret(&client_secret)
+            {
+                with_active_controller(weak, |c, w| {
+                    c.connection_message =
+                        if lightcal::calendars::google::valid_client_id(&client_id) {
+                            lightcal::i18n::CalendarFailure::GoogleSecretMissing
+                        } else {
+                            lightcal::i18n::CalendarFailure::GoogleNotConfigured
+                        }
+                        .into();
+                    c.connection_retryable = false;
+                    c.sync_to_ui(w);
+                });
+                return;
+            }
+        }
+    }
+    run_calendar_action(
+        weak.clone(),
+        CalendarAction::ReconnectAccount {
+            provider,
+            key,
+            client_id,
+            client_secret,
+        },
+        use_synthetic,
+    );
+}
+
 fn wire_outlook_sign_in(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>, use_synthetic: bool) {
     let ctrl = Rc::clone(ctrl);
     let weak = ui.as_weak();
     ui.on_connect_microsoft(move || {
-        let client = ctrl.borrow().prefs.microsoft_client_id.clone();
-        if !lightcal::calendars::microsoft::valid_client_id(&client) {
-            let mut controller = ctrl.borrow_mut();
-            controller.connection_message =
-                lightcal::i18n::CalendarFailure::OutlookNotConfigured.into();
-            if let Some(window) = weak.upgrade() {
-                controller.sync_to_ui(&window);
-            }
-            return;
-        }
-        run_calendar_action(
-            weak.clone(),
-            CalendarAction::ConnectMicrosoft(client),
+        start_provider_add(
+            &weak,
+            &ctrl,
+            RefreshProvider::Microsoft,
             use_synthetic,
+            false,
         );
     });
 }
@@ -778,31 +963,7 @@ fn wire_google_sign_in(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>, use_sy
     let ctrl = Rc::clone(ctrl);
     let weak = ui.as_weak();
     ui.on_choose_google_account(move || {
-        let client = ctrl.borrow().prefs.google_client_id.clone();
-        let secret = ctrl.borrow().prefs.google_client_secret.clone();
-        if !lightcal::calendars::google::valid_client_id(&client)
-            || !lightcal::calendars::google::valid_client_secret(&secret)
-        {
-            with_active_controller(&weak, |c, w| {
-                c.add_account_open = false;
-                c.connection_message = if lightcal::calendars::google::valid_client_id(&client) {
-                    lightcal::i18n::CalendarFailure::GoogleSecretMissing
-                } else {
-                    lightcal::i18n::CalendarFailure::GoogleNotConfigured
-                }
-                .into();
-                c.sync_to_ui(w);
-            });
-            return;
-        }
-        run_calendar_action(
-            weak.clone(),
-            CalendarAction::ConnectGoogle {
-                client_id: client,
-                client_secret: secret,
-            },
-            use_synthetic,
-        );
+        start_provider_add(&weak, &ctrl, RefreshProvider::Google, use_synthetic, false);
     });
 }
 
@@ -1382,18 +1543,30 @@ impl AppController {
         ui.set_install_status_text(self.install_status.clone().into());
         ui.set_connection_busy(self.connection_busy);
         ui.set_connection_message(self.connection_message.render(locale).into());
+        ui.set_connection_retryable(
+            self.connection_retryable && !self.connection_message.is_empty(),
+        );
         ui.set_startup_warning(self.startup_warning.clone().into());
         ui.set_dismiss_label_text(catalog(self.prefs.locale()).dismiss_label.into());
-        let account_idle = !self.connection_busy && !self.provider_loading;
+        let storage_blocked = self.storage_issue.is_some();
+        let account_idle = !self.connection_busy && !self.provider_loading && !storage_blocked;
         ui.set_provider_loading(self.provider_loading);
-        ui.set_account_status_text(self.microsoft_account.status_text(locale).into());
+        let first_ms = self
+            .accounts
+            .iter()
+            .find(|a| a.provider == RefreshProvider::Microsoft);
+        let ms_state = first_ms.map_or(
+            lightcal::calendars::account::AccountState::Disconnected,
+            |a| a.state.clone(),
+        );
+        ui.set_account_status_text(ms_state.status_text(locale).into());
         ui.set_account_connected(matches!(
-            self.microsoft_account,
-            lightcal::calendars::account::MicrosoftAccountState::Connected { .. }
+            ms_state,
+            lightcal::calendars::account::AccountState::Connected { .. }
         ));
         ui.set_account_needs_signin(matches!(
-            self.microsoft_account,
-            lightcal::calendars::account::MicrosoftAccountState::NeedsSignIn
+            ms_state,
+            lightcal::calendars::account::AccountState::NeedsSignIn
         ));
         ui.set_sign_in_cancelled(self.sign_in_cancelled);
         ui.set_add_account_open(self.add_account_open);
@@ -1720,49 +1893,60 @@ impl AppController {
                 .join("\n")
                 .into(),
         );
-        ui.set_google_connected(self.google_connected);
-        ui.set_google_needs_signin(self.google_needs_signin);
+        let first_google = self
+            .accounts
+            .iter()
+            .find(|a| a.provider == RefreshProvider::Google);
+        let google_connected = first_google.is_some_and(|a| {
+            matches!(
+                a.state,
+                lightcal::calendars::account::AccountState::Connected { .. }
+            )
+        });
+        let google_needs_signin = first_google.is_some_and(|a| {
+            matches!(
+                a.state,
+                lightcal::calendars::account::AccountState::NeedsSignIn
+            )
+        });
+        let google_label = first_google.and_then(|a| a.label.as_deref()).unwrap_or("");
+        let google_error = first_google.map(|a| a.error.as_str()).unwrap_or("");
+        ui.set_google_connected(google_connected);
+        ui.set_google_needs_signin(google_needs_signin);
         ui.set_google_status_text(
             google_status_line(
                 locale,
-                self.google_connected,
-                self.google_needs_signin,
-                &self.google_label,
-                &lightcal::i18n::CalendarError::from(self.google_error.as_str()).render(locale),
+                google_connected,
+                google_needs_signin,
+                google_label,
+                &lightcal::i18n::CalendarError::from(google_error).render(locale),
             )
             .into(),
         );
-        ui.set_sign_in_title(if self.active_sign_in == ActiveSignIn::Google {
-            ui.get_google_account_label()
-        } else {
-            strings.outlook_section.into()
-        });
+        ui.set_sign_in_title(
+            if self.active_sign_in.provider() == Some(RefreshProvider::Google) {
+                ui.get_google_account_label()
+            } else {
+                strings.outlook_section.into()
+            },
+        );
         ui.set_add_account_enabled(account_idle);
-        let refresh_ready = !self.connection_busy;
+        let refresh_ready = !self.connection_busy && !self.provider_loading;
         ui.set_can_connect_microsoft(
             account_idle
-                && self.microsoft_account.can_connect()
+                && ms_state.can_connect()
                 && lightcal::calendars::microsoft::valid_client_id(&self.prefs.microsoft_client_id),
         );
-        ui.set_can_disconnect_microsoft(account_idle && self.microsoft_account.can_disconnect());
-        ui.set_can_refresh_calendars(
-            refresh_ready
-                && (self
-                    .provider
-                    .sources
-                    .iter()
-                    .any(|source| source.id.starts_with("ics:"))
-                    || matches!(
-                        self.microsoft_account,
-                        lightcal::calendars::account::MicrosoftAccountState::Connected { .. }
-                            | lightcal::calendars::account::MicrosoftAccountState::Unavailable {
-                                saved_credentials: true
-                            }
-                    )
-                    || self.google_connected
-                    || self.google_needs_signin
-                    || self.prefs.windows_calendars_enabled),
-        );
+        ui.set_can_disconnect_microsoft(account_idle && ms_state.can_disconnect());
+        let has_any_source = self
+            .provider
+            .sources
+            .iter()
+            .any(|source| source.id.starts_with("ics:"))
+            || !self.accounts.is_empty()
+            || self.prefs.windows_calendars_enabled;
+        ui.set_can_refresh_calendars(refresh_ready && has_any_source);
+        ui.set_can_refresh_accounts(refresh_ready && (has_any_source || storage_blocked));
         ui.set_outlook_section_text(strings.outlook_section.into());
         ui.set_ics_section_text(strings.ics_section.into());
         ui.set_ics_help_text(strings.ics_help.into());
@@ -2107,6 +2291,28 @@ impl AppController {
 
 /// Settings and About (ADR 0011): copy, account cards and update status.
 impl AppController {
+    pub(crate) fn total_account_cards(&self) -> usize {
+        let ics_count = self
+            .provider
+            .sources
+            .iter()
+            .filter(|s| s.id != lightcal::local_events::SOURCE_ID && s.id.starts_with("ics:"))
+            .count();
+        let has_windows_sources = self.provider.sources.iter().any(|s| {
+            s.id != lightcal::local_events::SOURCE_ID
+                && !s.id.starts_with("google:")
+                && !s.id.starts_with("graph:")
+                && !s.id.starts_with("ics:")
+        });
+        self.accounts.len()
+            + ics_count
+            + usize::from(
+                self.prefs.windows_calendars_enabled
+                    || has_windows_sources
+                    || self.calendars_access_denied,
+            )
+    }
+
     fn sync_settings_view(&self, ui: &AppWindow) {
         use lightcal::calendars::account::MicrosoftAccountState as Ms;
         use lightcal::i18n::{settings_text, updated_ago};
@@ -2157,127 +2363,204 @@ impl AppController {
                 removable: s.id.starts_with("ics:"),
             })
             .collect();
-        let SourceGroups {
-            outlook,
-            google,
-            ics,
-            windows,
-        } = split_sources(&items);
+        let SourceGroups { ics, windows, .. } = split_sources(&items);
+        let multi = lightcal::i18n::multi_account_text(locale);
         let can_refresh = ui.get_can_refresh_calendars();
-        let idle = !self.connection_busy && !self.provider_loading;
         let model = |list: Vec<CalendarSourceItem>| ModelRc::new(VecModel::from(list));
         let blank = AccountCardItem::default();
+
+        // Populate account counts, limits, storage recovery card, and legacy prompt.
+        let google_count = self
+            .accounts
+            .iter()
+            .filter(|a| a.provider == RefreshProvider::Google)
+            .count();
+        let outlook_count = self
+            .accounts
+            .iter()
+            .filter(|a| a.provider == RefreshProvider::Microsoft)
+            .count();
+        ui.set_google_account_count(google_count as i32);
+        ui.set_outlook_account_count(outlook_count as i32);
+        ui.set_google_at_limit(google_count >= lightcal::calendars::MAX_ACCOUNTS_PER_PROVIDER);
+        ui.set_outlook_at_limit(outlook_count >= lightcal::calendars::MAX_ACCOUNTS_PER_PROVIDER);
+        ui.set_google_limit_desc(multi.limit_reached.into());
+        ui.set_outlook_limit_desc(multi.limit_reached.into());
+        ui.set_expand_label(multi.expand_label.into());
+        ui.set_collapse_label(multi.collapse_label.into());
+        ui.set_storage_card(build_storage_card(
+            locale,
+            macos,
+            self.storage_issue.as_ref(),
+            self.decrypt_failures_in_process,
+            &self.storage_start_over,
+        ));
+        ui.set_legacy_add_prompt(build_legacy_add_prompt(
+            locale,
+            self.pending_legacy_add_choice,
+        ));
+
+        let shown_accounts = &self.accounts;
+        let total_cards = self.total_account_cards();
         let mut cards = Vec::new();
 
-        // Outlook: a check in progress keeps showing the state it started from.
-        let ms = match (&self.microsoft_account, &self.account_before_check) {
-            (Ms::Checking, Some(before)) => before,
-            (state, _) => state,
-        };
-        let outlook_visible = matches!(
-            ms,
-            Ms::Connected { .. }
-                | Ms::NeedsSignIn
-                | Ms::Unavailable {
-                    saved_credentials: true
-                }
-        ) || !outlook.is_empty();
-        if outlook_visible {
-            let label = match ms {
-                Ms::Connected { label: Some(label) } => label.as_str(),
-                _ => "",
-            };
-            let checking = matches!(self.microsoft_account, Ms::Checking);
-            let fresh = if matches!(ms, Ms::Connected { .. }) {
-                updated.as_deref().unwrap_or("")
-            } else {
-                ""
-            };
-            // Unavailable with no error, or with a network error, is the offline state;
-            // other diagnostics get localized without the offline glyph.
-            let error_offline = looks_offline(&self.microsoft_error);
-            let offline = (matches!(ms, Ms::Unavailable { .. }) && self.microsoft_error.is_empty())
-                || error_offline;
-            let (notice_kind, notice, action) = match ms {
-                Ms::NeedsSignIn => (2, st.access_expired.to_string(), st.sign_in),
-                Ms::Unavailable { .. } if self.microsoft_error.is_empty() || error_offline => {
-                    (1, offline_text.clone(), "")
-                }
-                _ if !self.microsoft_error.is_empty() => (
-                    1,
-                    lightcal::i18n::CalendarError::from(self.microsoft_error.as_str())
-                        .render(locale),
-                    "",
-                ),
-                _ => (0, String::new(), ""),
-            };
-            cards.push(AccountCardItem {
-                id: "outlook".into(),
-                title: st.outlook_title.into(),
-                initial: initial(label, "O").into(),
-                detail: if checking {
-                    join(&[label, st.checking_account])
+        // Outlook accounts first, then Google accounts, each in saved list order (ADR 0018).
+        for provider_order in [RefreshProvider::Microsoft, RefreshProvider::Google] {
+            for acc in shown_accounts
+                .iter()
+                .filter(|a| a.provider == provider_order)
+            {
+                let card_id = acc.card_id();
+                let acc_sources = sources_for_account(&items, acc.provider, &acc.key);
+                let checked_count = acc_sources.iter().filter(|s| s.checked).count();
+                let total_sources = acc_sources.len();
+                let all_checked = total_sources > 0 && checked_count == total_sources;
+                let (provider_kind, provider_short, fallback_title, fallback_initial) =
+                    match acc.provider {
+                        RefreshProvider::Microsoft => ("outlook", "Outlook", st.outlook_title, "O"),
+                        RefreshProvider::Google => ("google", "Google", st.google_title, "G"),
+                    };
+                let label = acc.label.as_deref().unwrap_or("");
+                let checking = matches!(acc.state, Ms::Checking);
+                let is_connected = matches!(acc.state, Ms::Connected { .. });
+                let is_expired = matches!(acc.state, Ms::NeedsSignIn);
+                let error_offline = looks_offline(&acc.error);
+                let offline = (matches!(acc.state, Ms::Unavailable { .. }) && acc.error.is_empty())
+                    || error_offline;
+                let fresh = if is_connected && !offline {
+                    updated.as_deref().unwrap_or("")
                 } else {
-                    join(&[label, fresh])
-                }
-                .into(),
-                notice: notice.into(),
-                notice_kind,
-                notice_offline: offline,
-                action_label: action.into(),
-                can_refresh,
-                can_disconnect: ui.get_can_disconnect_microsoft(),
-                disconnect_label: st.disconnect.into(),
-                empty_text: if outlook.is_empty() && matches!(ms, Ms::Connected { .. }) {
-                    st.no_calendars.into()
+                    ""
+                };
+                let count_part = if total_sources > 0 {
+                    lightcal::i18n::format_checked_count(locale, checked_count, total_sources)
                 } else {
-                    "".into()
-                },
-                sources: model(outlook.clone()),
-            });
-        }
+                    String::new()
+                };
+                let title = if !label.is_empty() {
+                    label
+                } else {
+                    fallback_title
+                };
+                let detail = if checking {
+                    join(&[provider_short, st.checking_account])
+                } else if is_expired {
+                    join(&[provider_short, &count_part])
+                } else {
+                    join(&[provider_short, &count_part, fresh])
+                };
 
-        let google_visible = self.google_connected
-            || self.google_needs_signin
-            || !google.is_empty()
-            || !self.google_error.is_empty();
-        if google_visible {
-            let fresh = if self.google_connected {
-                updated.as_deref().unwrap_or("")
-            } else {
-                ""
-            };
-            let offline = looks_offline(&self.google_error);
-            let (notice_kind, notice, action) = if self.google_needs_signin {
-                (2, st.access_expired.to_string(), st.sign_in)
-            } else if !self.google_error.is_empty() {
-                (
-                    1,
-                    lightcal::i18n::CalendarError::from(self.google_error.as_str()).render(locale),
-                    "",
-                )
-            } else {
-                (0, String::new(), "")
-            };
-            cards.push(AccountCardItem {
-                id: "google".into(),
-                title: st.google_title.into(),
-                initial: initial(&self.google_label, "G").into(),
-                detail: join(&[&self.google_label, fresh]).into(),
-                notice: notice.into(),
-                notice_kind,
-                notice_offline: offline,
-                action_label: action.into(),
-                can_refresh: can_refresh && (self.google_connected || self.google_needs_signin),
-                can_disconnect: idle,
-                disconnect_label: st.disconnect.into(),
-                empty_text: if google.is_empty() && self.google_connected {
-                    st.no_calendars.into()
+                let (notice_kind, notice, action, secondary_action, notice_offline) =
+                    if let Some(inline) = &acc.inline_notice {
+                        match inline {
+                            CardInlineNotice::DuplicateUpdated => (
+                                3,
+                                multi.already_connected_updated.to_string(),
+                                multi.ok.to_string(),
+                                String::new(),
+                                false,
+                            ),
+                            CardInlineNotice::DifferentAccount => (
+                                2,
+                                multi.different_account_chosen.to_string(),
+                                st.try_again.to_string(),
+                                String::new(),
+                                false,
+                            ),
+                            CardInlineNotice::AlreadyOnOtherCard => (
+                                2,
+                                multi.already_on_another_card.to_string(),
+                                st.try_again.to_string(),
+                                String::new(),
+                                false,
+                            ),
+                            CardInlineNotice::CalendarRequestFailed => (
+                                2,
+                                multi.calendar_request_failed.to_string(),
+                                st.try_again.to_string(),
+                                String::new(),
+                                false,
+                            ),
+                            CardInlineNotice::NoCalendarToRead => (
+                                2,
+                                multi.no_calendar_to_read.to_string(),
+                                st.try_again.to_string(),
+                                String::new(),
+                                false,
+                            ),
+                            CardInlineNotice::LegacyConfirm { address } => (
+                                4,
+                                lightcal::i18n::format_legacy_confirm(locale, address),
+                                multi.keep.to_string(),
+                                st.cancel.to_string(),
+                                false,
+                            ),
+                        }
+                    } else if is_expired {
+                        (
+                            2,
+                            st.access_expired.to_string(),
+                            st.sign_in.to_string(),
+                            String::new(),
+                            false,
+                        )
+                    } else if matches!(acc.state, Ms::Unavailable { .. })
+                        && (acc.error.is_empty() || error_offline)
+                    {
+                        (1, offline_text.clone(), String::new(), String::new(), true)
+                    } else if !acc.error.is_empty() {
+                        (
+                            1,
+                            lightcal::i18n::CalendarError::from(acc.error.as_str()).render(locale),
+                            String::new(),
+                            String::new(),
+                            error_offline,
+                        )
+                    } else {
+                        (0, String::new(), String::new(), String::new(), false)
+                    };
+
+                let collapsible = total_sources > 0;
+                let collapsed = if collapsible {
+                    resolve_card_collapsed(&card_id, total_cards, &self.card_expanded)
                 } else {
-                    "".into()
-                },
-                sources: model(google.clone()),
-            });
+                    false
+                };
+
+                cards.push(AccountCardItem {
+                    id: card_id.into(),
+                    provider_kind: provider_kind.into(),
+                    title: title.into(),
+                    initial: initial(label, fallback_initial).into(),
+                    detail: detail.into(),
+                    collapsed,
+                    collapsible,
+                    notice: notice.into(),
+                    notice_kind,
+                    notice_offline,
+                    action_label: action.into(),
+                    secondary_action_label: secondary_action.into(),
+                    can_refresh,
+                    can_reconnect: true,
+                    reconnect_label: multi.sign_in_again.into(),
+                    can_bulk_toggle: total_sources > 1,
+                    bulk_toggle_label: if all_checked {
+                        multi.hide_all
+                    } else {
+                        multi.show_all
+                    }
+                    .into(),
+                    bulk_toggle_select_all: !all_checked,
+                    can_disconnect: acc.state.can_disconnect(),
+                    disconnect_label: st.disconnect.into(),
+                    empty_text: if acc_sources.is_empty() && is_connected {
+                        st.no_calendars.into()
+                    } else {
+                        "".into()
+                    },
+                    sources: model(acc_sources),
+                });
+            }
         }
 
         for source in ics.iter() {
@@ -2288,16 +2571,19 @@ impl AppController {
                 .unwrap_or("");
             cards.push(AccountCardItem {
                 id: source.id.clone(),
+                provider_kind: "ics".into(),
                 title: source.name.clone(),
                 initial: initial(source.name.as_str(), "I").into(),
                 detail: join(&[st.ics_detail, updated.as_deref().unwrap_or("")]).into(),
+                collapsed: false,
+                collapsible: false,
                 notice: lightcal::i18n::CalendarError::from(error)
                     .render(locale)
                     .into(),
                 notice_kind: if error.is_empty() { 0 } else { 1 },
                 action_label: "".into(),
                 can_refresh,
-                can_disconnect: idle,
+                can_disconnect: true,
                 disconnect_label: st.disconnect.into(),
                 sources: model(vec![source.clone()]),
                 ..blank.clone()
@@ -2309,8 +2595,23 @@ impl AppController {
             || self.calendars_access_denied
         {
             let denied = self.calendars_access_denied;
+            let native_checked = windows.iter().filter(|s| s.checked).count();
+            let native_total = windows.len();
+            let native_all_checked = native_total > 0 && native_checked == native_total;
+            let native_collapsible = native_total > 0;
+            let native_collapsed = if native_collapsible {
+                resolve_card_collapsed("windows", total_cards, &self.card_expanded)
+            } else {
+                false
+            };
+            let native_count = if native_total > 0 {
+                lightcal::i18n::format_checked_count(locale, native_checked, native_total)
+            } else {
+                String::new()
+            };
             cards.push(AccountCardItem {
                 id: "windows".into(),
+                provider_kind: "windows".into(),
                 title: if macos {
                     lightcal::i18n::mac_calendars_title(locale).into()
                 } else {
@@ -2323,6 +2624,7 @@ impl AppController {
                     } else {
                         st.windows_detail
                     },
+                    &native_count,
                     if denied {
                         ""
                     } else {
@@ -2330,6 +2632,8 @@ impl AppController {
                     },
                 ])
                 .into(),
+                collapsed: native_collapsed,
+                collapsible: native_collapsible,
                 notice: if !denied {
                     ""
                 } else if macos {
@@ -2341,7 +2645,15 @@ impl AppController {
                 notice_kind: if denied { 2 } else { 0 },
                 action_label: st.open_privacy.into(),
                 can_refresh,
-                can_disconnect: idle,
+                can_bulk_toggle: native_total > 1,
+                bulk_toggle_label: if native_all_checked {
+                    multi.hide_all
+                } else {
+                    multi.show_all
+                }
+                .into(),
+                bulk_toggle_select_all: !native_all_checked,
+                can_disconnect: true,
                 disconnect_label: st.turn_off.into(),
                 empty_text: if windows.is_empty() && !denied {
                     st.no_calendars.into()
@@ -2353,15 +2665,19 @@ impl AppController {
             });
         }
 
-        // A provider-wide failure (slow refresh, worker error) is a quiet line.
-        if let lightcal::platform::ProviderStatus::ProviderUnavailable(message) =
-            &self.provider.status
-        {
-            if let Some(card) = cards.iter_mut().find(|card| card.notice_kind == 0) {
-                card.notice = lightcal::i18n::CalendarError::from(message.as_str())
-                    .render(locale)
-                    .into();
-                card.notice_kind = 1;
+        // A provider-wide failure (slow refresh, worker error) is a quiet line,
+        // attached only when no individual card already shows an error/notice so
+        // one account's failure never bleeds onto a healthy sibling card.
+        if cards.iter().all(|card| card.notice_kind == 0) {
+            if let lightcal::platform::ProviderStatus::ProviderUnavailable(message) =
+                &self.provider.status
+            {
+                if let Some(card) = cards.first_mut() {
+                    card.notice = lightcal::i18n::CalendarError::from(message.as_str())
+                        .render(locale)
+                        .into();
+                    card.notice_kind = 1;
+                }
             }
         }
         if cfg!(target_os = "macos") && cards.is_empty() && self.connection_message.is_empty() {
@@ -2498,7 +2814,7 @@ impl AppController {
             windows_desc: st.windows_desc.into(),
             signing_title: lightcal::i18n::signing_in_title(
                 locale,
-                if self.active_sign_in == ActiveSignIn::Google {
+                if self.active_sign_in.provider() == Some(RefreshProvider::Google) {
                     "Google"
                 } else {
                     "Outlook"
@@ -3554,25 +3870,82 @@ where
 fn apply_loaded_provider(data: lightcal::calendars::CalendarLoad, ui_weak: slint::Weak<AppWindow>) {
     let snapshot = data.snapshot;
     with_active_controller(&ui_weak, |ctrl, ui| {
-        ctrl.microsoft_account = data.microsoft;
-        ctrl.microsoft_error = data.microsoft_error;
-        ctrl.account_before_check = None;
-        ctrl.google_connected = data.google_connected;
-        ctrl.google_needs_signin = data.google_needs_signin;
-        if let Some(configuration) = data.google_configuration {
-            ctrl.prefs.google_client_id = configuration.client_id;
-            ctrl.prefs.google_client_secret = configuration.client_secret;
-        }
-        ctrl.google_label = data.google_label.unwrap_or_default();
-        ctrl.google_error = data.google_error;
-        if data.google_skipped > 0 {
-            let skipped = skipped_google_events(LocaleCode::En, data.google_skipped);
-            if ctrl.google_error.is_empty() {
-                ctrl.google_error = skipped;
-            } else {
-                ctrl.google_error = format!("{}; {skipped}", ctrl.google_error);
+        if let Some(issue) = data.storage_issue {
+            if matches!(
+                issue,
+                lightcal::calendars::StorageIssue::DecryptFailed { .. }
+            ) {
+                ctrl.decrypt_failures_in_process =
+                    ctrl.decrypt_failures_in_process.saturating_add(1);
             }
+            ctrl.storage_issue = Some(issue);
+            ctrl.accounts.clear();
+            ctrl.accounts_before_check = None;
+            ctrl.ics_feed_errors.clear();
+            ctrl.provider_loading = false;
+            ctrl.set_remote_snapshot(snapshot);
+            ctrl.sync_to_ui(ui);
+            return;
         }
+        ctrl.storage_issue = None;
+        ctrl.decrypt_failures_in_process = 0;
+        if !matches!(ctrl.storage_start_over, StorageStartOver::Done(_)) {
+            ctrl.storage_start_over = StorageStartOver::Idle;
+        }
+        let previous = ctrl
+            .accounts_before_check
+            .take()
+            .unwrap_or_else(|| std::mem::take(&mut ctrl.accounts));
+        let mut next_accounts = Vec::with_capacity(data.accounts.len());
+        let mut pruned_any = false;
+        for loaded in data.accounts {
+            let prev = previous
+                .iter()
+                .find(|p| p.provider == loaded.provider && p.key == loaded.key);
+            let mut entry = AccountEntry::from_loaded(loaded, prev);
+            if entry.skipped > 0 {
+                let skipped_note = if entry.provider == RefreshProvider::Google {
+                    skipped_google_events(LocaleCode::En, entry.skipped)
+                } else {
+                    String::new()
+                };
+                if !skipped_note.is_empty() {
+                    entry.error = if entry.error.is_empty() {
+                        skipped_note
+                    } else {
+                        format!("{}; {skipped_note}", entry.error)
+                    };
+                }
+            }
+            // One-time prune after Keep on an ID-less legacy card (ADR 0018).
+            if entry.prune_missing_once
+                && matches!(
+                    entry.state,
+                    lightcal::calendars::account::AccountState::Connected { .. }
+                )
+            {
+                let prefix = entry.calendar_prefix();
+                let listed: std::collections::BTreeSet<&str> = snapshot
+                    .sources
+                    .iter()
+                    .filter(|s| s.id.starts_with(&prefix))
+                    .map(|s| s.id.as_str())
+                    .collect();
+                let before = ctrl.prefs.selected_calendar_ids.len();
+                ctrl.prefs
+                    .selected_calendar_ids
+                    .retain(|id| !id.starts_with(&prefix) || listed.contains(id.as_str()));
+                if ctrl.prefs.selected_calendar_ids.len() != before {
+                    pruned_any = true;
+                }
+                entry.prune_missing_once = false;
+            }
+            next_accounts.push(entry);
+        }
+        if pruned_any {
+            ctrl.persist();
+        }
+        ctrl.accounts = next_accounts;
         ctrl.ics_feed_errors = data.ics_feed_errors;
         ctrl.provider_loading = false;
         match &snapshot.status {
@@ -3764,17 +4137,20 @@ where
 
 /// Restores the account state saved before a check began. Only a still-`Checking` state is
 /// replaced, so a state set by another operation is never overwritten.
-fn restore_account_after_check(
-    account: &mut lightcal::calendars::account::MicrosoftAccountState,
-    before: &mut Option<lightcal::calendars::account::MicrosoftAccountState>,
+fn restore_accounts_after_check(
+    accounts: &mut [AccountEntry],
+    before: &mut Option<Vec<AccountEntry>>,
 ) {
-    let saved = before.take();
-    if matches!(
-        account,
-        lightcal::calendars::account::MicrosoftAccountState::Checking
-    ) {
-        if let Some(previous) = saved {
-            *account = previous;
+    if let Some(saved) = before.take() {
+        for entry in saved {
+            if let Some(current) = accounts
+                .iter_mut()
+                .find(|a| a.provider == entry.provider && a.key == entry.key)
+            {
+                if current.state == lightcal::calendars::account::AccountState::Checking {
+                    *current = entry;
+                }
+            }
         }
     }
 }
@@ -3792,14 +4168,14 @@ fn expire_load(
     current_request: u64,
     request_id: u64,
     loading: &mut bool,
-    account: &mut lightcal::calendars::account::MicrosoftAccountState,
-    before: &mut Option<lightcal::calendars::account::MicrosoftAccountState>,
+    accounts: &mut [AccountEntry],
+    before: &mut Option<Vec<AccountEntry>>,
 ) -> bool {
     if !watchdog_should_expire(current_request, request_id, *loading) {
         return false;
     }
     *loading = false;
-    restore_account_after_check(account, before);
+    restore_accounts_after_check(accounts, before);
     true
 }
 
@@ -3860,8 +4236,8 @@ fn start_load_watchdog(ui_weak: slint::Weak<AppWindow>, request_id: u64) {
                     ctrl.provider_request,
                     request_id,
                     &mut ctrl.provider_loading,
-                    &mut ctrl.microsoft_account,
-                    &mut ctrl.account_before_check,
+                    &mut ctrl.accounts,
+                    &mut ctrl.accounts_before_check,
                 ) {
                     expired = true;
                     // The request stays alive: a late result for it is still applied.
@@ -3902,14 +4278,18 @@ fn request_visible_calendars(ui_weak: slint::Weak<AppWindow>, use_synthetic: boo
         anchor = LocalDate::new(month.year, month.month, 1);
         config = Some((ctrl.store.dir().to_path_buf(), ctrl.prefs.clone()));
         ctrl.provider_loading = true;
-        if !matches!(
-            ctrl.microsoft_account,
-            lightcal::calendars::account::MicrosoftAccountState::Disconnected
-                | lightcal::calendars::account::MicrosoftAccountState::Connected { .. }
-                | lightcal::calendars::account::MicrosoftAccountState::Checking
-        ) {
-            ctrl.account_before_check = Some(ctrl.microsoft_account.clone());
-            ctrl.microsoft_account = lightcal::calendars::account::MicrosoftAccountState::Checking;
+        if !ctrl.accounts.is_empty() && ctrl.accounts_before_check.is_none() {
+            ctrl.accounts_before_check = Some(ctrl.accounts.clone());
+            for acc in &mut ctrl.accounts {
+                if !matches!(
+                    acc.state,
+                    lightcal::calendars::account::AccountState::Disconnected
+                        | lightcal::calendars::account::AccountState::Connected { .. }
+                        | lightcal::calendars::account::AccountState::Checking
+                ) {
+                    acc.state = lightcal::calendars::account::AccountState::Checking;
+                }
+            }
         }
         ctrl.sync_to_ui(ui);
     });
@@ -3920,16 +4300,9 @@ fn request_visible_calendars(ui_weak: slint::Weak<AppWindow>, use_synthetic: boo
                 if use_synthetic {
                     lightcal::calendars::CalendarLoad {
                         snapshot: ProviderSnapshot::synthetic(anchor),
-                        microsoft:
-                            lightcal::calendars::account::MicrosoftAccountState::Disconnected,
-                        google_connected: false,
-                        google_needs_signin: false,
-                        google_configuration: None,
-                        google_label: None,
-                        google_error: String::new(),
-                        google_skipped: 0,
-                        microsoft_error: String::new(),
+                        accounts: Vec::new(),
                         ics_feed_errors: Default::default(),
+                        storage_issue: None,
                     }
                 } else {
                     lightcal::calendars::query(
@@ -3956,13 +4329,10 @@ fn request_visible_calendars(ui_weak: slint::Weak<AppWindow>, use_synthetic: boo
                     if !still_visible
                         && stale_result_releases_guard(ctrl.provider_request, request_id)
                     {
-                        // A stale result is dropped, but this request's in-flight guard must
-                        // be released and its account check ended. A newer request owns its
-                        // own flag and saved state.
                         ctrl.provider_loading = false;
-                        restore_account_after_check(
-                            &mut ctrl.microsoft_account,
-                            &mut ctrl.account_before_check,
+                        restore_accounts_after_check(
+                            &mut ctrl.accounts,
+                            &mut ctrl.accounts_before_check,
                         );
                     }
                 });
@@ -3972,9 +4342,9 @@ fn request_visible_calendars(ui_weak: slint::Weak<AppWindow>, use_synthetic: boo
                     Err(_) if !still_visible => {}
                     Err(message) => with_active_controller(&ui_weak, |ctrl, ui| {
                         ctrl.provider_loading = false;
-                        restore_account_after_check(
-                            &mut ctrl.microsoft_account,
-                            &mut ctrl.account_before_check,
+                        restore_accounts_after_check(
+                            &mut ctrl.accounts,
+                            &mut ctrl.accounts_before_check,
                         );
                         ctrl.provider.status =
                             lightcal::platform::ProviderStatus::ProviderUnavailable(message);
@@ -3988,44 +4358,92 @@ fn request_visible_calendars(ui_weak: slint::Weak<AppWindow>, use_synthetic: boo
 }
 
 enum CalendarAction {
-    ConnectMicrosoft(String),
-    ConnectGoogle {
+    AddAccount {
+        provider: RefreshProvider,
         client_id: String,
         client_secret: String,
     },
-    DisconnectMicrosoft,
-    DisconnectGoogle,
+    ReconnectAccount {
+        provider: RefreshProvider,
+        key: String,
+        client_id: String,
+        client_secret: String,
+    },
+    ConfirmLegacyKeep(PendingLegacyConfirm),
+    DisconnectAccount {
+        provider: RefreshProvider,
+        key: String,
+    },
     AddIcs(String, String),
-    Remove(String),
+    RemoveIcs(String),
+    StorageStartOver {
+        allow_legacy_decrypt_rename: bool,
+    },
+}
+
+enum ActionOutcome {
+    #[allow(dead_code)]
+    AddedNew {
+        provider: RefreshProvider,
+        key: String,
+    },
+    UpdatedExisting {
+        provider: RefreshProvider,
+        key: String,
+    },
+    #[allow(dead_code)]
+    Reconnected {
+        provider: RefreshProvider,
+        key: String,
+    },
+    AlreadyOnOtherCard {
+        provider: RefreshProvider,
+        key: String,
+    },
+    DifferentAccount {
+        provider: RefreshProvider,
+        key: String,
+    },
+    IdentityFailed {
+        provider: RefreshProvider,
+        key: Option<String>,
+        no_calendar: bool,
+    },
+    NeedsLegacyConfirm(PendingLegacyConfirm),
+    LegacyKept {
+        provider: RefreshProvider,
+        key: String,
+        account_id: String,
+        label: Option<String>,
+    },
+    RemovedPrefix(String),
+    AddedIcs,
+    StartOverDone(Vec<String>),
+    StartOverFailed(lightcal::secure_store::StoreError),
 }
 
 fn run_calendar_action(ui_weak: slint::Weak<AppWindow>, action: CalendarAction, synthetic: bool) {
-    if matches!(
+    let is_oauth = matches!(
         action,
-        CalendarAction::ConnectMicrosoft(_) | CalendarAction::ConnectGoogle { .. }
-    ) {
+        CalendarAction::AddAccount { .. } | CalendarAction::ReconnectAccount { .. }
+    );
+    if is_oauth {
         forget_sign_in_url();
     }
     let mut config = None;
     with_active_controller(&ui_weak, |ctrl, ui| {
         let allowed = match &action {
-            CalendarAction::DisconnectMicrosoft => ctrl.microsoft_account.can_disconnect(),
-            CalendarAction::DisconnectGoogle => {
-                ctrl.google_connected || ctrl.google_needs_signin || !ctrl.google_error.is_empty()
-            }
-            CalendarAction::Remove(id) if id.starts_with("graph:") => {
-                ctrl.microsoft_account.can_disconnect()
-            }
-            CalendarAction::Remove(id) if id.starts_with("google:") => {
-                ctrl.google_connected || ctrl.google_needs_signin || !ctrl.google_error.is_empty()
-            }
+            CalendarAction::StorageStartOver { .. } => true,
+            _ if ctrl.storage_issue.is_some() => false,
+            CalendarAction::DisconnectAccount { provider, key } => ctrl
+                .accounts
+                .iter()
+                .any(|a| a.provider == *provider && a.key == *key && a.state.can_disconnect()),
+            CalendarAction::RemoveIcs(id) => id.starts_with("ics:"),
             _ => true,
         };
         if !ctrl.connection_busy && !ctrl.provider_loading && allowed {
-            let sign_in_epoch = if matches!(
-                action,
-                CalendarAction::ConnectMicrosoft(_) | CalendarAction::ConnectGoogle { .. }
-            ) {
+            let sign_in_epoch = if is_oauth {
                 match SIGN_IN_GATE.begin() {
                     Ok(epoch) => epoch,
                     Err(error) => {
@@ -4039,152 +4457,392 @@ fn run_calendar_action(ui_weak: slint::Weak<AppWindow>, action: CalendarAction, 
             };
             ctrl.connection_busy = true;
             ctrl.connection_message.clear();
+            ctrl.connection_retryable = false;
             ctrl.provider_request += 1;
             config = Some((
                 ctrl.store.dir().to_path_buf(),
                 ctrl.cal_state.today,
-                ctrl.microsoft_account.clone(),
                 sign_in_epoch,
                 ctrl.prefs.locale(),
             ));
-            if matches!(action, CalendarAction::ConnectMicrosoft(_)) {
-                ctrl.held_microsoft = ctrl.microsoft_account.clone();
-                // The previous failure no longer describes the account being connected.
-                ctrl.held_microsoft_error = std::mem::take(&mut ctrl.microsoft_error);
-                ctrl.active_sign_in = ActiveSignIn::Microsoft;
-                ctrl.microsoft_account =
-                    lightcal::calendars::account::MicrosoftAccountState::Connecting;
-                ctrl.sign_in_cancelled = false;
-                ctrl.add_account_open = false;
-                ctrl.ics_dialog_open = false;
-            }
-            if matches!(action, CalendarAction::ConnectGoogle { .. }) {
-                ctrl.held_google_connected = ctrl.google_connected;
-                ctrl.held_google_needs_signin = ctrl.google_needs_signin;
-                ctrl.held_google_label = ctrl.google_label.clone();
-                ctrl.held_google_error = ctrl.google_error.clone();
-                ctrl.active_sign_in = ActiveSignIn::Google;
-                ctrl.google_error.clear();
-                ctrl.sign_in_cancelled = false;
-                ctrl.add_account_open = false;
-                ctrl.ics_dialog_open = false;
+            match &action {
+                CalendarAction::AddAccount { provider, .. } => {
+                    ctrl.active_sign_in = ActiveSignIn::Add(*provider);
+                    ctrl.held_account = None;
+                    ctrl.sign_in_cancelled = false;
+                    ctrl.add_account_open = false;
+                    ctrl.ics_dialog_open = false;
+                }
+                CalendarAction::ReconnectAccount { provider, key, .. } => {
+                    ctrl.active_sign_in = ActiveSignIn::Reconnect {
+                        provider: *provider,
+                        key: key.clone(),
+                    };
+                    if let Some(entry) = ctrl
+                        .accounts
+                        .iter_mut()
+                        .find(|a| a.provider == *provider && a.key == *key)
+                    {
+                        ctrl.held_account = Some(entry.clone());
+                        entry.inline_notice = None;
+                        entry.state = lightcal::calendars::account::AccountState::Connecting;
+                    }
+                    ctrl.sign_in_cancelled = false;
+                    ctrl.add_account_open = false;
+                    ctrl.ics_dialog_open = false;
+                }
+                CalendarAction::StorageStartOver { .. } => {
+                    ctrl.storage_start_over = StorageStartOver::Running;
+                }
+                _ => {}
             }
             ctrl.sync_to_ui(ui);
         }
     });
-    let Some((dir, anchor, previous_account, sign_in_epoch, worker_locale)) = config else {
+    let Some((dir, anchor, sign_in_epoch, worker_locale)) = config else {
         return;
     };
     std::thread::spawn(move || {
-        let operation = || -> Result<Option<String>, String> {
+        let operation = || -> Result<ActionOutcome, String> {
             if matches!(
                 action,
-                CalendarAction::ConnectMicrosoft(_) | CalendarAction::ConnectGoogle { .. }
+                CalendarAction::AddAccount { .. }
+                    | CalendarAction::ReconnectAccount { .. }
+                    | CalendarAction::ConfirmLegacyKeep(_)
             ) {
                 lightcal::secure_store::SecureStore::new(&dir).check_write_allowed()?;
             }
-            // Browser consent must not hold the credential lock for its whole lifetime.
-            let mut microsoft_token = None;
-            let mut google_token = None;
+            if let CalendarAction::StorageStartOver {
+                allow_legacy_decrypt_rename,
+            } = &action
+            {
+                let _guard = lightcal::secure_store::credential_lock()?;
+                let result = lightcal::secure_store::SecureStore::new(&dir)
+                    .start_over(*allow_legacy_decrypt_rename);
+                return Ok(match result {
+                    Ok(outcome) => ActionOutcome::StartOverDone(outcome.set_aside_files),
+                    Err(err) => ActionOutcome::StartOverFailed(err),
+                });
+            }
+            // Browser OAuth and identity lookups run OUTSIDE the credential lock.
+            type FetchedSignIn = (
+                RefreshProvider,
+                Option<String>,
+                String,
+                String,
+                lightcal::calendars::account::AuthTokens,
+                Result<
+                    lightcal::calendars::account::AccountIdentity,
+                    lightcal::calendars::account::IdentityError,
+                >,
+            );
+            let mut fetched: Option<FetchedSignIn> = None;
             match &action {
-                CalendarAction::ConnectMicrosoft(client) => {
-                    let token = lightcal::calendars::microsoft::connect(client, |url| {
-                        let _ = slint::invoke_from_event_loop(move || {
-                            remember_sign_in_url(&url);
-                            open_browser_link(&url);
-                        });
-                    })?;
-                    if !SIGN_IN_GATE.is_current(sign_in_epoch) {
-                        return Err("Sign-in cancelled".into());
-                    }
-                    microsoft_token = Some(token);
-                }
-                CalendarAction::ConnectGoogle {
+                CalendarAction::AddAccount {
+                    provider,
                     client_id,
                     client_secret,
                 } => {
-                    let token =
-                        lightcal::calendars::google::connect(client_id, client_secret, |url| {
-                            let _ = slint::invoke_from_event_loop(move || {
-                                remember_sign_in_url(&url);
-                                open_browser_link(&url);
-                            });
-                        })?;
+                    let tokens = match provider {
+                        RefreshProvider::Microsoft => {
+                            lightcal::calendars::microsoft::connect(client_id, |url| {
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    remember_sign_in_url(&url);
+                                    open_browser_link(&url);
+                                });
+                            })?
+                        }
+                        RefreshProvider::Google => {
+                            lightcal::calendars::google::connect(client_id, client_secret, |url| {
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    remember_sign_in_url(&url);
+                                    open_browser_link(&url);
+                                });
+                            })?
+                        }
+                    };
                     if !SIGN_IN_GATE.is_current(sign_in_epoch) {
                         return Err("Sign-in cancelled".into());
                     }
-                    google_token = Some(token);
+                    let identity = match provider {
+                        RefreshProvider::Microsoft => {
+                            lightcal::calendars::microsoft::fetch_identity(&tokens.access_token)
+                        }
+                        RefreshProvider::Google => {
+                            lightcal::calendars::google::fetch_identity(&tokens.access_token)
+                        }
+                    };
+                    if !SIGN_IN_GATE.is_current(sign_in_epoch) {
+                        return Err("Sign-in cancelled".into());
+                    }
+                    fetched = Some((
+                        *provider,
+                        None,
+                        client_id.clone(),
+                        client_secret.clone(),
+                        tokens,
+                        identity,
+                    ));
+                }
+                CalendarAction::ReconnectAccount {
+                    provider,
+                    key,
+                    client_id,
+                    client_secret,
+                } => {
+                    let tokens = match provider {
+                        RefreshProvider::Microsoft => {
+                            lightcal::calendars::microsoft::connect(client_id, |url| {
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    remember_sign_in_url(&url);
+                                    open_browser_link(&url);
+                                });
+                            })?
+                        }
+                        RefreshProvider::Google => {
+                            lightcal::calendars::google::connect(client_id, client_secret, |url| {
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    remember_sign_in_url(&url);
+                                    open_browser_link(&url);
+                                });
+                            })?
+                        }
+                    };
+                    if !SIGN_IN_GATE.is_current(sign_in_epoch) {
+                        return Err("Sign-in cancelled".into());
+                    }
+                    let identity = match provider {
+                        RefreshProvider::Microsoft => {
+                            lightcal::calendars::microsoft::fetch_identity(&tokens.access_token)
+                        }
+                        RefreshProvider::Google => {
+                            lightcal::calendars::google::fetch_identity(&tokens.access_token)
+                        }
+                    };
+                    if !SIGN_IN_GATE.is_current(sign_in_epoch) {
+                        return Err("Sign-in cancelled".into());
+                    }
+                    fetched = Some((
+                        *provider,
+                        Some(key.clone()),
+                        client_id.clone(),
+                        client_secret.clone(),
+                        tokens,
+                        identity,
+                    ));
+                }
+                CalendarAction::AddIcs(name, address) => {
+                    let mut probe = {
+                        let _guard = lightcal::secure_store::credential_lock()?;
+                        lightcal::secure_store::SecureStore::new(&dir)
+                            .load_accounts()
+                            .map_err(String::from)?
+                    };
+                    let id = lightcal::calendars::add_feed(&mut probe, name, address)?;
+                    let feed = probe
+                        .ics
+                        .iter()
+                        .find(|f| f.id == id)
+                        .ok_or("Could not prepare ICS subscription")?
+                        .to_subscription();
+                    lightcal::calendars::ics::fetch(&feed, anchor)?;
                 }
                 _ => {}
             }
-            if let CalendarAction::AddIcs(name, address) = &action {
-                // Validate and download without holding the credential lock; the lock is
-                // taken only briefly to read the current subscriptions.
-                let mut probe = {
-                    let _guard = lightcal::secure_store::credential_lock()?;
-                    lightcal::secure_store::SecureStore::new(&dir).load()?
-                };
-                let id = lightcal::calendars::add_feed(&mut probe, name, address)?;
-                let feed = probe
-                    .ics
-                    .iter()
-                    .find(|f| f.id == id)
-                    .ok_or("Could not prepare ICS subscription")?;
-                lightcal::calendars::ics::fetch(feed, anchor)?;
+
+            if let Some((provider, target_key, _, _, _, Err(identity_err))) = &fetched {
+                let no_calendar = matches!(
+                    identity_err,
+                    lightcal::calendars::account::IdentityError::NoCalendarToRead
+                );
+                return Ok(ActionOutcome::IdentityFailed {
+                    provider: *provider,
+                    key: target_key.clone(),
+                    no_calendar,
+                });
             }
+
             let _guard = lightcal::secure_store::credential_lock()?;
-            let save = || -> Result<Option<String>, String> {
+            let save = || -> Result<ActionOutcome, String> {
                 let store = lightcal::secure_store::SecureStore::new(&dir);
-                let mut credentials = store.load()?;
-                let mut removed = None;
-                match &action {
-                    CalendarAction::ConnectMicrosoft(client) => {
-                        credentials.microsoft_refresh_token = microsoft_token;
-                        credentials.microsoft_client_id = Some(client.clone());
-                    }
-                    CalendarAction::ConnectGoogle {
-                        client_id,
-                        client_secret,
-                    } => {
-                        credentials.google_refresh_token = google_token;
-                        credentials.google_client_id = Some(client_id.clone());
-                        credentials.google_client_secret = Some(client_secret.clone());
-                    }
-                    CalendarAction::DisconnectMicrosoft => {
-                        credentials.microsoft_refresh_token = None;
-                        credentials.microsoft_client_id = None;
-                        removed = Some("graph:".to_string());
-                    }
-                    CalendarAction::DisconnectGoogle => {
-                        credentials.google_refresh_token = None;
-                        credentials.google_client_id = None;
-                        credentials.google_client_secret = None;
-                        removed = Some("google:".to_string());
-                    }
-                    CalendarAction::AddIcs(name, address) => {
-                        // The feed was already downloaded and validated without the lock.
-                        lightcal::calendars::add_feed(&mut credentials, name, address)?;
-                    }
-                    CalendarAction::Remove(id) => {
-                        if id.starts_with("graph:") {
-                            credentials.microsoft_refresh_token = None;
-                            credentials.microsoft_client_id = None;
-                            removed = Some("graph:".to_string());
-                        } else if id.starts_with("google:") {
-                            credentials.google_refresh_token = None;
-                            credentials.google_client_id = None;
-                            credentials.google_client_secret = None;
-                            removed = Some("google:".to_string());
-                        } else if id.starts_with("ics:") {
-                            credentials.ics.retain(|f| f.id != *id);
-                            removed = Some(id.clone());
-                        } else {
-                            return Err("Disable legacy Windows calendars using the switch".into());
+                let mut accounts = store.load_accounts().map_err(String::from)?;
+                if let Some((
+                    provider,
+                    target_key,
+                    client_id,
+                    client_secret,
+                    tokens,
+                    Ok(identity),
+                )) = fetched
+                {
+                    let secret_opt = (provider == RefreshProvider::Google
+                        && !client_secret.is_empty())
+                    .then_some(client_secret);
+                    let client_opt = (!client_id.is_empty()).then_some(client_id);
+                    if let Some(key) = target_key {
+                        // Sign in again: check duplicate on OTHER card first (ADR 0018).
+                        if let Some(other) = accounts
+                            .find_by_account_id(provider, &identity.account_id)
+                            .filter(|acc| acc.key != key)
+                        {
+                            let _ = other;
+                            return Ok(ActionOutcome::AlreadyOnOtherCard { provider, key });
                         }
+                        let Some(target) = accounts.find_by_key_mut(provider, &key) else {
+                            return Err("Account was removed".into());
+                        };
+                        match target.account_id.clone() {
+                            Some(existing_id) => {
+                                if !lightcal::secure_store::account_ids_match(
+                                    provider,
+                                    &existing_id,
+                                    &identity.account_id,
+                                ) {
+                                    return Ok(ActionOutcome::DifferentAccount { provider, key });
+                                }
+                                target.refresh_token = tokens.refresh_token;
+                                target.client_id = client_opt;
+                                target.client_secret = secret_opt;
+                                if identity.label.is_some() {
+                                    target.label = identity.label;
+                                }
+                                store.save_accounts(&accounts).map_err(String::from)?;
+                                return Ok(ActionOutcome::Reconnected { provider, key });
+                            }
+                            None => {
+                                // ID-less legacy card: ask Keep / Cancel before saving.
+                                return Ok(ActionOutcome::NeedsLegacyConfirm(
+                                    PendingLegacyConfirm {
+                                        provider,
+                                        key,
+                                        refresh_token: tokens.refresh_token,
+                                        client_id: client_opt,
+                                        client_secret: secret_opt,
+                                        account_id: identity.account_id,
+                                        label: identity.label,
+                                    },
+                                ));
+                            }
+                        }
+                    } else {
+                        // Add an account: same account_id updates existing key.
+                        if let Some(existing) =
+                            accounts.accounts_mut(provider).iter_mut().find(|acc| {
+                                acc.account_id.as_deref().is_some_and(|id| {
+                                    lightcal::secure_store::account_ids_match(
+                                        provider,
+                                        id,
+                                        &identity.account_id,
+                                    )
+                                })
+                            })
+                        {
+                            let key = existing.key.clone();
+                            existing.refresh_token = tokens.refresh_token;
+                            existing.client_id = client_opt;
+                            existing.client_secret = secret_opt;
+                            if identity.label.is_some() {
+                                existing.label = identity.label;
+                            }
+                            store.save_accounts(&accounts).map_err(String::from)?;
+                            return Ok(ActionOutcome::UpdatedExisting { provider, key });
+                        }
+                        if accounts.accounts(provider).len()
+                            >= lightcal::calendars::MAX_ACCOUNTS_PER_PROVIDER
+                        {
+                            return Err("Account limit reached".into());
+                        }
+                        let key = lightcal::secure_store::new_account_key(&accounts)?;
+                        accounts.accounts_mut(provider).push(
+                            lightcal::secure_store::StoredAccount {
+                                key: key.clone(),
+                                account_id: Some(identity.account_id),
+                                label: identity.label,
+                                refresh_token: tokens.refresh_token,
+                                client_id: client_opt,
+                                client_secret: secret_opt,
+                                migrated_from_sha256: None,
+                            },
+                        );
+                        store.save_accounts(&accounts).map_err(String::from)?;
+                        return Ok(ActionOutcome::AddedNew { provider, key });
                     }
                 }
-                store.save(&credentials)?;
-                Ok(removed)
+                match &action {
+                    CalendarAction::ConfirmLegacyKeep(pending) => {
+                        if accounts
+                            .find_by_account_id(pending.provider, &pending.account_id)
+                            .is_some_and(|acc| acc.key != pending.key)
+                        {
+                            return Ok(ActionOutcome::AlreadyOnOtherCard {
+                                provider: pending.provider,
+                                key: pending.key.clone(),
+                            });
+                        }
+                        let Some(target) = accounts.find_by_key_mut(pending.provider, &pending.key)
+                        else {
+                            return Err("Account was removed".into());
+                        };
+                        if let Some(existing_id) = target.account_id.as_deref() {
+                            if !lightcal::secure_store::account_ids_match(
+                                pending.provider,
+                                existing_id,
+                                &pending.account_id,
+                            ) {
+                                return Ok(ActionOutcome::DifferentAccount {
+                                    provider: pending.provider,
+                                    key: pending.key.clone(),
+                                });
+                            }
+                        }
+                        target.refresh_token = pending.refresh_token.clone();
+                        target.client_id = pending.client_id.clone();
+                        target.client_secret = pending.client_secret.clone();
+                        target.account_id = Some(pending.account_id.clone());
+                        target.label = pending.label.clone();
+                        store.save_accounts(&accounts).map_err(String::from)?;
+                        Ok(ActionOutcome::LegacyKept {
+                            provider: pending.provider,
+                            key: pending.key.clone(),
+                            account_id: pending.account_id.clone(),
+                            label: pending.label.clone(),
+                        })
+                    }
+                    CalendarAction::DisconnectAccount { provider, key } => {
+                        let migrated_hash = accounts
+                            .find_by_key(*provider, key)
+                            .and_then(|acc| acc.migrated_from_sha256.clone());
+                        accounts
+                            .accounts_mut(*provider)
+                            .retain(|acc| acc.key != *key);
+                        store.save_accounts(&accounts).map_err(String::from)?;
+                        if let Some(hash) = migrated_hash {
+                            let _ = store.clear_migrated_legacy_account(*provider, &hash);
+                        }
+                        Ok(ActionOutcome::RemovedPrefix(
+                            provider.calendar_key_prefix(key),
+                        ))
+                    }
+                    CalendarAction::AddIcs(name, address) => {
+                        lightcal::calendars::add_feed(&mut accounts, name, address)?;
+                        store.save_accounts(&accounts).map_err(String::from)?;
+                        Ok(ActionOutcome::AddedIcs)
+                    }
+                    CalendarAction::RemoveIcs(id) => {
+                        let migrated_hash = accounts
+                            .ics
+                            .iter()
+                            .find(|f| f.id == *id)
+                            .and_then(|f| f.migrated_from_sha256.clone());
+                        accounts.ics.retain(|f| f.id != *id);
+                        store.save_accounts(&accounts).map_err(String::from)?;
+                        if let Some(hash) = migrated_hash {
+                            let _ = store.clear_migrated_legacy_ics(id, &hash);
+                        }
+                        Ok(ActionOutcome::RemovedPrefix(id.clone()))
+                    }
+                    _ => Err("Invalid calendar action".into()),
+                }
             };
             if sign_in_epoch != 0 {
                 SIGN_IN_GATE.commit(sign_in_epoch, save)
@@ -4194,85 +4852,185 @@ fn run_calendar_action(ui_weak: slint::Weak<AppWindow>, action: CalendarAction, 
         };
         let result = run_guarded(operation)
             .unwrap_or_else(|_| Err(catalog(worker_locale).worker_failed_error.to_string()));
-        let added_ics = matches!(action, CalendarAction::AddIcs(..));
-        let (connected_client, connected_google) = match action {
-            CalendarAction::ConnectMicrosoft(client) => (Some(client), None),
-            CalendarAction::ConnectGoogle {
-                client_id,
-                client_secret,
-            } => (None, Some((client_id, client_secret))),
-            _ => (None, None),
-        };
-        let _ = slint::invoke_from_event_loop(move || {
-            if sign_in_epoch != 0 && !SIGN_IN_GATE.is_current(sign_in_epoch) {
-                return;
-            }
-            let success = result.is_ok();
-            with_active_controller(&ui_weak, |ctrl, ui| {
-                ctrl.connection_busy = false;
-                forget_sign_in_url();
-                // Set only while a Microsoft sign-in runs: a failed one shows the old error
-                // again, a successful one leaves it to the calendar load that follows.
-                let held_microsoft_error = std::mem::take(&mut ctrl.held_microsoft_error);
-                ctrl.connection_message = match result {
-                    Ok(removed) => {
-                        if let Some(client) = connected_client {
-                            ctrl.prefs.microsoft_client_id = client;
-                            ctrl.persist();
-                            ctrl.microsoft_account =
-                                lightcal::calendars::account::MicrosoftAccountState::Checking;
-                        }
-                        if let Some((client, secret)) = connected_google {
-                            ctrl.prefs.google_client_id = client;
-                            ctrl.prefs.google_client_secret = secret;
-                            ctrl.persist();
-                            ctrl.google_connected = true;
-                            ctrl.google_needs_signin = false;
-                            ctrl.google_error.clear();
-                            ctrl.sign_in_cancelled = false;
-                        }
-                        if let Some(prefix) = removed {
-                            if prefix == "graph:" {
-                                ctrl.microsoft_account=lightcal::calendars::account::MicrosoftAccountState::Disconnected;
-                                ctrl.microsoft_error.clear();
+        let _ =
+            slint::invoke_from_event_loop(move || {
+                if sign_in_epoch != 0 && !SIGN_IN_GATE.is_current(sign_in_epoch) {
+                    return;
+                }
+                let mut should_reload = false;
+                with_active_controller(&ui_weak, |ctrl, ui| {
+                    ctrl.connection_busy = false;
+                    forget_sign_in_url();
+                    let held = ctrl.held_account.take();
+                    let restore_held = |ctrl: &mut AppController| {
+                        if let Some(prev) = held.clone() {
+                            if let Some(slot) = ctrl
+                                .accounts
+                                .iter_mut()
+                                .find(|a| a.provider == prev.provider && a.key == prev.key)
+                            {
+                                *slot = prev;
                             }
-                            if prefix == "google:" {
-                                ctrl.google_connected = false;
-                                ctrl.google_needs_signin = false;
-                                ctrl.google_label.clear();
-                                ctrl.google_error.clear();
-                            }
-                            if prefix.starts_with("ics:") {
-                                ctrl.ics_feed_errors.remove(&prefix);
-                            }
-                            ctrl.prefs
-                                .selected_calendar_ids
-                                .retain(|id| !id.starts_with(&prefix));
-                            ctrl.persist();
                         }
-                        if added_ics {
-                            ui.set_ics_source_url("".into());
-                            ui.set_ics_source_name("".into());
-                            ctrl.ics_dialog_open = false;
+                    };
+                    match result {
+                        Ok(outcome) => match outcome {
+                            ActionOutcome::AddedNew { .. } | ActionOutcome::Reconnected { .. } => {
+                                ctrl.sign_in_cancelled = false;
+                                should_reload = true;
+                            }
+                            ActionOutcome::UpdatedExisting { provider, key } => {
+                                ctrl.sign_in_cancelled = false;
+                                if let Some(acc) = ctrl
+                                    .accounts
+                                    .iter_mut()
+                                    .find(|a| a.provider == provider && a.key == key)
+                                {
+                                    acc.inline_notice = Some(CardInlineNotice::DuplicateUpdated);
+                                }
+                                should_reload = true;
+                            }
+                            ActionOutcome::AlreadyOnOtherCard { provider, key } => {
+                                restore_held(ctrl);
+                                if let Some(acc) = ctrl
+                                    .accounts
+                                    .iter_mut()
+                                    .find(|a| a.provider == provider && a.key == key)
+                                {
+                                    acc.inline_notice = Some(CardInlineNotice::AlreadyOnOtherCard);
+                                }
+                            }
+                            ActionOutcome::DifferentAccount { provider, key } => {
+                                restore_held(ctrl);
+                                if let Some(acc) = ctrl
+                                    .accounts
+                                    .iter_mut()
+                                    .find(|a| a.provider == provider && a.key == key)
+                                {
+                                    acc.inline_notice = Some(CardInlineNotice::DifferentAccount);
+                                }
+                            }
+                            ActionOutcome::IdentityFailed {
+                                provider,
+                                key,
+                                no_calendar,
+                            } => {
+                                restore_held(ctrl);
+                                let notice = if no_calendar {
+                                    CardInlineNotice::NoCalendarToRead
+                                } else {
+                                    CardInlineNotice::CalendarRequestFailed
+                                };
+                                if let Some(key) = key {
+                                    if let Some(acc) = ctrl
+                                        .accounts
+                                        .iter_mut()
+                                        .find(|a| a.provider == provider && a.key == key)
+                                    {
+                                        acc.inline_notice = Some(notice);
+                                    }
+                                } else {
+                                    ctrl.connection_message = if no_calendar {
+                                        lightcal::i18n::CalendarFailure::NoCalendarToRead
+                                    } else {
+                                        lightcal::i18n::CalendarFailure::CalendarRequestFailed
+                                    }
+                                    .into();
+                                    ctrl.connection_retryable = true;
+                                }
+                            }
+                            ActionOutcome::NeedsLegacyConfirm(pending) => {
+                                restore_held(ctrl);
+                                let address = pending
+                                    .label
+                                    .clone()
+                                    .unwrap_or_else(|| pending.account_id.clone());
+                                if let Some(acc) = ctrl.accounts.iter_mut().find(|a| {
+                                    a.provider == pending.provider && a.key == pending.key
+                                }) {
+                                    acc.inline_notice =
+                                        Some(CardInlineNotice::LegacyConfirm { address });
+                                }
+                                ctrl.pending_legacy_confirm = Some(pending);
+                            }
+                            ActionOutcome::LegacyKept {
+                                provider,
+                                key,
+                                account_id,
+                                label,
+                            } => {
+                                ctrl.pending_legacy_confirm = None;
+                                if let Some(acc) = ctrl
+                                    .accounts
+                                    .iter_mut()
+                                    .find(|a| a.provider == provider && a.key == key)
+                                {
+                                    acc.account_id = Some(account_id);
+                                    acc.label = label;
+                                    acc.inline_notice = None;
+                                    acc.prune_missing_once = true;
+                                }
+                                should_reload = true;
+                            }
+                            ActionOutcome::RemovedPrefix(prefix) => {
+                                if prefix.starts_with("ics:") {
+                                    ctrl.ics_feed_errors.remove(&prefix);
+                                } else if let Some((provider, key)) = parse_prefix_owner(&prefix) {
+                                    ctrl.accounts
+                                        .retain(|a| !(a.provider == provider && a.key == key));
+                                }
+                                ctrl.prefs
+                                    .selected_calendar_ids
+                                    .retain(|id| !id.starts_with(&prefix));
+                                ctrl.persist();
+                                should_reload = true;
+                            }
+                            ActionOutcome::AddedIcs => {
+                                ui.set_ics_source_url("".into());
+                                ui.set_ics_source_name("".into());
+                                ctrl.ics_dialog_open = false;
+                                should_reload = true;
+                            }
+                            ActionOutcome::StartOverDone(files) => {
+                                ctrl.storage_issue = None;
+                                ctrl.decrypt_failures_in_process = 0;
+                                ctrl.accounts.clear();
+                                ctrl.storage_start_over = StorageStartOver::Done(files);
+                                should_reload = true;
+                            }
+                            ActionOutcome::StartOverFailed(err) => {
+                                if matches!(
+                                    err,
+                                    lightcal::secure_store::StoreError::DecryptFailed { .. }
+                                ) {
+                                    ctrl.decrypt_failures_in_process =
+                                        ctrl.decrypt_failures_in_process.saturating_add(1);
+                                }
+                                ctrl.storage_start_over = StorageStartOver::Failed(err.into());
+                            }
+                        },
+                        Err(error) => {
+                            restore_held(ctrl);
+                            if matches!(ctrl.storage_start_over, StorageStartOver::Running) {
+                                ctrl.storage_start_over = StorageStartOver::Failed(
+                                    lightcal::calendars::StorageIssue::ReadFailed {
+                                        legacy: false,
+                                        message: error.clone(),
+                                    },
+                                );
+                            } else {
+                                ctrl.connection_message = error.into();
+                            }
                         }
-                        Default::default()
                     }
-                    Err(error) => {
-                        ctrl.microsoft_account = previous_account;
-                        if !held_microsoft_error.is_empty() {
-                            ctrl.microsoft_error = held_microsoft_error;
-                        }
-                        error.into()
-                    }
-                };
-                ctrl.sync_to_ui(ui);
+                    ctrl.sync_to_ui(ui);
+                });
+                if should_reload {
+                    request_visible_calendars(ui_weak, synthetic);
+                } else {
+                    replay_pending_reload(ui_weak);
+                }
             });
-            if success {
-                request_visible_calendars(ui_weak, synthetic);
-            } else {
-                replay_pending_reload(ui_weak);
-            }
-        });
     });
 }
 
@@ -4345,6 +5103,18 @@ fn parse_snapshot_cli_args(args: &[String]) -> Result<Option<SnapshotCliArgs>, S
         scale,
         filter,
     }))
+}
+
+fn parse_prefix_owner(prefix: &str) -> Option<(RefreshProvider, &str)> {
+    if let Some(rest) = prefix.strip_prefix("graph:") {
+        let key = rest.strip_suffix(':')?;
+        return Some((RefreshProvider::Microsoft, key));
+    }
+    if let Some(rest) = prefix.strip_prefix("google:") {
+        let key = rest.strip_suffix(':')?;
+        return Some((RefreshProvider::Google, key));
+    }
+    None
 }
 
 fn main() {
@@ -4694,10 +5464,12 @@ fn main() {
         provider_request: 0,
         connection_busy: false,
         connection_message: Default::default(),
+        connection_retryable: false,
         startup_warning: String::new(),
-        microsoft_account: lightcal::calendars::account::MicrosoftAccountState::Checking,
+        accounts: Vec::new(),
         provider_loading: false,
-        account_before_check: None,
+        accounts_before_check: None,
+        card_expanded: Default::default(),
         install_busy: false,
         install_status: String::new(),
         startup_mgr,
@@ -4718,17 +5490,12 @@ fn main() {
         ics_dialog_open: false,
         sign_in_cancelled: false,
         active_sign_in: ActiveSignIn::None,
-        held_microsoft: lightcal::calendars::account::MicrosoftAccountState::Disconnected,
-        held_google_connected: false,
-        held_google_needs_signin: false,
-        held_google_label: String::new(),
-        held_google_error: String::new(),
-        held_microsoft_error: String::new(),
-        google_connected: false,
-        google_needs_signin: false,
-        google_label: String::new(),
-        google_error: String::new(),
-        microsoft_error: String::new(),
+        held_account: None,
+        storage_issue: None,
+        decrypt_failures_in_process: 0,
+        storage_start_over: StorageStartOver::Idle,
+        pending_legacy_confirm: None,
+        pending_legacy_add_choice: None,
         ics_feed_errors: Default::default(),
         thanks_store: (!use_synthetic).then(|| lightcal::thanks::ThanksStore::new(&local_dir)),
         agenda: Default::default(),
@@ -5229,13 +5996,25 @@ fn main() {
     wire_outlook_sign_in(&ui, &ctrl, use_synthetic);
 
     {
+        let ctrl = Rc::clone(&ctrl);
         let weak = ui.as_weak();
         ui.on_disconnect_microsoft(move || {
-            run_calendar_action(
-                weak.clone(),
-                CalendarAction::DisconnectMicrosoft,
-                use_synthetic,
-            )
+            let key = ctrl
+                .borrow()
+                .accounts
+                .iter()
+                .find(|a| a.provider == RefreshProvider::Microsoft)
+                .map(|a| a.key.clone());
+            if let Some(key) = key {
+                run_calendar_action(
+                    weak.clone(),
+                    CalendarAction::DisconnectAccount {
+                        provider: RefreshProvider::Microsoft,
+                        key,
+                    },
+                    use_synthetic,
+                );
+            }
         });
     }
     {
@@ -5271,7 +6050,7 @@ fn main() {
             }
             run_calendar_action(
                 weak.clone(),
-                CalendarAction::Remove(id.to_string()),
+                CalendarAction::RemoveIcs(id.to_string()),
                 use_synthetic,
             )
         });
@@ -5466,6 +6245,7 @@ fn main() {
             with_active_controller(&weak, |c, w| {
                 c.add_account_open = true;
                 c.ics_dialog_open = false;
+                c.pending_legacy_add_choice = None;
                 c.sync_to_ui(w);
             });
         });
@@ -5479,6 +6259,7 @@ fn main() {
                 }
                 c.add_account_open = false;
                 c.ics_dialog_open = false;
+                c.pending_legacy_add_choice = None;
                 c.sync_to_ui(w);
                 w.invoke_focus_calendar_keys();
             });
@@ -5495,30 +6276,339 @@ fn main() {
     wire_google_sign_in(&ui, &ctrl, use_synthetic);
 
     {
+        let ctrl = Rc::clone(&ctrl);
         let weak = ui.as_weak();
         ui.on_disconnect_google(move || {
+            let key = ctrl
+                .borrow()
+                .accounts
+                .iter()
+                .find(|a| a.provider == RefreshProvider::Google)
+                .map(|a| a.key.clone());
+            if let Some(key) = key {
+                run_calendar_action(
+                    weak.clone(),
+                    CalendarAction::DisconnectAccount {
+                        provider: RefreshProvider::Google,
+                        key,
+                    },
+                    use_synthetic,
+                );
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_toggle_account_card(move |card_id| {
+            with_active_controller(&weak, |c, w| {
+                let total = c.total_account_cards();
+                let currently_collapsed =
+                    resolve_card_collapsed(card_id.as_str(), total, &c.card_expanded);
+                c.card_expanded
+                    .insert(card_id.to_string(), currently_collapsed);
+                c.sync_to_ui(w);
+            });
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let weak = ui.as_weak();
+        ui.on_account_card_action(move |card_id| {
+            if card_id == "windows" {
+                if let Some(w) = weak.upgrade() {
+                    w.invoke_open_privacy_settings();
+                }
+                return;
+            }
+            let Some((provider, key)) = parse_account_card_id(card_id.as_str()) else {
+                return;
+            };
+            let key = key.to_string();
+            let action = {
+                let mut c = ctrl.borrow_mut();
+                let pending_legacy = c.pending_legacy_confirm.clone();
+                let Some(acc) = c
+                    .accounts
+                    .iter_mut()
+                    .find(|a| a.provider == provider && a.key == key)
+                else {
+                    return;
+                };
+                match acc.inline_notice.clone() {
+                    Some(CardInlineNotice::DuplicateUpdated) => {
+                        acc.inline_notice = None;
+                        if let Some(w) = weak.upgrade() {
+                            c.sync_to_ui(&w);
+                        }
+                        return;
+                    }
+                    Some(CardInlineNotice::LegacyConfirm { .. }) => {
+                        if let Some(pending) =
+                            pending_legacy.filter(|p| p.provider == provider && p.key == key)
+                        {
+                            Some(CalendarAction::ConfirmLegacyKeep(pending))
+                        } else {
+                            acc.inline_notice = None;
+                            if let Some(w) = weak.upgrade() {
+                                c.sync_to_ui(&w);
+                            }
+                            return;
+                        }
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(action) = action {
+                run_calendar_action(weak.clone(), action, use_synthetic);
+                return;
+            }
+            start_provider_reconnect(&weak, &ctrl, provider, key, use_synthetic);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_account_card_secondary_action(move |card_id| {
+            let Some((provider, key)) = parse_account_card_id(card_id.as_str()) else {
+                return;
+            };
+            let key = key.to_string();
+            with_active_controller(&weak, |c, w| {
+                if let Some(acc) = c
+                    .accounts
+                    .iter_mut()
+                    .find(|a| a.provider == provider && a.key == key)
+                {
+                    if matches!(
+                        acc.inline_notice,
+                        Some(CardInlineNotice::LegacyConfirm { .. })
+                    ) {
+                        acc.inline_notice = None;
+                        if c.pending_legacy_confirm
+                            .as_ref()
+                            .is_some_and(|p| p.provider == provider && p.key == key)
+                        {
+                            c.pending_legacy_confirm = None;
+                        }
+                    }
+                }
+                c.sync_to_ui(w);
+            });
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let weak = ui.as_weak();
+        ui.on_reconnect_account(move |card_id| {
+            let Some((provider, key)) = parse_account_card_id(card_id.as_str()) else {
+                return;
+            };
+            start_provider_reconnect(&weak, &ctrl, provider, key.to_string(), use_synthetic);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_bulk_toggle_account_sources(move |card_id, select_all| {
+            with_active_controller(&weak, |c, w| {
+                let ids: Vec<String> = if card_id == "windows" {
+                    c.provider
+                        .sources
+                        .iter()
+                        .filter(|s| {
+                            s.id != lightcal::local_events::SOURCE_ID
+                                && !s.id.starts_with("google:")
+                                && !s.id.starts_with("graph:")
+                                && !s.id.starts_with("ics:")
+                        })
+                        .map(|s| s.id.clone())
+                        .collect()
+                } else if let Some((provider, key)) = parse_account_card_id(card_id.as_str()) {
+                    let prefix = provider.calendar_key_prefix(key);
+                    c.provider
+                        .sources
+                        .iter()
+                        .filter(|s| s.id.starts_with(&prefix))
+                        .map(|s| s.id.clone())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                for id in ids {
+                    if select_all {
+                        c.prefs.selected_calendar_ids.insert(id);
+                    } else {
+                        c.prefs.selected_calendar_ids.remove(&id);
+                    }
+                }
+                c.persist();
+                c.sync_to_ui(w);
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_disconnect_account(move |card_id| {
+            if card_id == "windows" {
+                let mut native = false;
+                with_active_controller(&weak, |c, w| {
+                    native = c.disconnect_native_source("windows");
+                    if native {
+                        c.sync_to_ui(w);
+                    }
+                });
+                if native {
+                    request_visible_calendars(weak.clone(), use_synthetic);
+                }
+                return;
+            }
+            if let Some((provider, key)) = parse_account_card_id(card_id.as_str()) {
+                run_calendar_action(
+                    weak.clone(),
+                    CalendarAction::DisconnectAccount {
+                        provider,
+                        key: key.to_string(),
+                    },
+                    use_synthetic,
+                );
+                return;
+            }
+            if card_id.starts_with("ics:") {
+                run_calendar_action(
+                    weak.clone(),
+                    CalendarAction::RemoveIcs(card_id.to_string()),
+                    use_synthetic,
+                );
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let weak = ui.as_weak();
+        ui.on_legacy_add_reconnect(move || {
+            let target = {
+                let mut c = ctrl.borrow_mut();
+                let provider = c.pending_legacy_add_choice.take();
+                provider.and_then(|p| {
+                    c.accounts
+                        .iter()
+                        .find(|a| a.provider == p && a.is_expired_without_id())
+                        .map(|a| (p, a.key.clone()))
+                })
+            };
+            if let Some((provider, key)) = target {
+                start_provider_reconnect(&weak, &ctrl, provider, key, use_synthetic);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let weak = ui.as_weak();
+        ui.on_legacy_add_another(move || {
+            let provider = ctrl.borrow_mut().pending_legacy_add_choice.take();
+            if let Some(provider) = provider {
+                start_provider_add(&weak, &ctrl, provider, use_synthetic, true);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_legacy_add_cancel(move || {
+            with_active_controller(&weak, |c, w| {
+                c.pending_legacy_add_choice = None;
+                c.sync_to_ui(w);
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_storage_try_now(move || {
+            with_active_controller(&weak, |c, w| {
+                if matches!(c.storage_start_over, StorageStartOver::Failed(_)) {
+                    c.storage_start_over = StorageStartOver::Idle;
+                    c.sync_to_ui(w);
+                }
+            });
+            request_visible_calendars(weak.clone(), use_synthetic);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_storage_ask_start_over(move || {
+            with_active_controller(&weak, |c, w| {
+                c.storage_start_over = StorageStartOver::Asking;
+                c.sync_to_ui(w);
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let ctrl = Rc::clone(&ctrl);
+        ui.on_storage_start_over(move || {
+            let allow_legacy_decrypt_rename = ctrl.borrow().decrypt_failures_in_process >= 2;
             run_calendar_action(
                 weak.clone(),
-                CalendarAction::DisconnectGoogle,
+                CalendarAction::StorageStartOver {
+                    allow_legacy_decrypt_rename,
+                },
                 use_synthetic,
             );
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_storage_cancel_start_over(move || {
+            with_active_controller(&weak, |c, w| {
+                c.storage_start_over = StorageStartOver::Idle;
+                c.sync_to_ui(w);
+            });
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        ui.on_storage_show_folder(move || {
+            #[cfg(windows)]
+            {
+                let c = ctrl.borrow();
+                if let StorageStartOver::Done(files) = &c.storage_start_over {
+                    if let Some(first) = files.first() {
+                        lightcal::platform::windows::reveal_in_explorer(&c.store.dir().join(first));
+                        return;
+                    }
+                }
+                lightcal::platform::windows::reveal_in_explorer(c.store.dir());
+            }
+            #[cfg(not(windows))]
+            let _ = &ctrl;
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_storage_ok(move || {
+            with_active_controller(&weak, |c, w| {
+                c.storage_start_over = StorageStartOver::Idle;
+                c.sync_to_ui(w);
+            });
         });
     }
     {
         let ctrl = Rc::clone(&ctrl);
         let weak = ui.as_weak();
         ui.on_retry_sign_in(move || {
-            let kind = ctrl.borrow().active_sign_in;
-            match kind {
-                ActiveSignIn::Google => {
-                    if let Some(window) = weak.upgrade() {
-                        window.invoke_choose_google_account();
-                    }
+            let active = ctrl.borrow().active_sign_in.clone();
+            match active {
+                ActiveSignIn::Add(provider) => {
+                    start_provider_add(&weak, &ctrl, provider, use_synthetic, true);
                 }
-                _ => {
-                    if let Some(window) = weak.upgrade() {
-                        window.invoke_connect_microsoft();
-                    }
+                ActiveSignIn::Reconnect { provider, key } => {
+                    start_provider_reconnect(&weak, &ctrl, provider, key, use_synthetic);
+                }
+                ActiveSignIn::None => {
+                    start_provider_add(
+                        &weak,
+                        &ctrl,
+                        RefreshProvider::Microsoft,
+                        use_synthetic,
+                        false,
+                    );
                 }
             }
         });
@@ -5552,18 +6642,14 @@ fn main() {
                 c.connection_busy = false;
                 c.sign_in_cancelled = true;
                 forget_sign_in_url();
-                match c.active_sign_in {
-                    ActiveSignIn::Microsoft => {
-                        c.microsoft_account = c.held_microsoft.clone();
-                        c.microsoft_error = std::mem::take(&mut c.held_microsoft_error);
+                if let Some(prev) = c.held_account.take() {
+                    if let Some(slot) = c
+                        .accounts
+                        .iter_mut()
+                        .find(|a| a.provider == prev.provider && a.key == prev.key)
+                    {
+                        *slot = prev;
                     }
-                    ActiveSignIn::Google => {
-                        c.google_connected = c.held_google_connected;
-                        c.google_needs_signin = c.held_google_needs_signin;
-                        c.google_label = c.held_google_label.clone();
-                        c.google_error = c.held_google_error.clone();
-                    }
-                    ActiveSignIn::None => {}
                 }
                 c.connection_message.clear();
                 c.sync_to_ui(w);
@@ -5784,15 +6870,9 @@ mod tests {
         assert!(result.is_err());
         let ok = run_load_guarded(|| lightcal::calendars::CalendarLoad {
             snapshot: ProviderSnapshot::synthetic(LocalDate::new(2026, 1, 1).unwrap()),
-            microsoft: lightcal::calendars::account::MicrosoftAccountState::Disconnected,
-            google_connected: false,
-            google_needs_signin: false,
-            google_configuration: None,
-            google_label: None,
-            google_error: String::new(),
-            google_skipped: 0,
-            microsoft_error: String::new(),
+            accounts: Vec::new(),
             ics_feed_errors: Default::default(),
+            storage_issue: None,
         });
         assert!(ok.is_ok());
     }
@@ -5823,6 +6903,22 @@ mod tests {
         assert!(!stale_result_releases_guard(5, 4));
     }
 
+    fn test_entry(state: lightcal::calendars::account::AccountState) -> AccountEntry {
+        AccountEntry {
+            provider: RefreshProvider::Microsoft,
+            key: "legacy".into(),
+            account_id: None,
+            label: None,
+            state,
+            error: String::new(),
+            skipped: 0,
+            client_id: None,
+            client_secret: None,
+            inline_notice: None,
+            prune_missing_once: false,
+        }
+    }
+
     fn unavailable() -> lightcal::calendars::account::MicrosoftAccountState {
         lightcal::calendars::account::MicrosoftAccountState::Unavailable {
             saved_credentials: true,
@@ -5831,20 +6927,20 @@ mod tests {
 
     #[test]
     fn expiry_unlocks_restores_account_and_keeps_the_request_alive() {
-        use lightcal::calendars::account::MicrosoftAccountState as S;
+        use lightcal::calendars::account::AccountState as S;
         let mut loading = true;
-        let mut account = S::Checking;
-        let mut before = Some(unavailable());
+        let mut accounts = vec![test_entry(S::Checking)];
+        let mut before = Some(vec![test_entry(unavailable())]);
         let request = 7;
         assert!(expire_load(
             request,
             request,
             &mut loading,
-            &mut account,
+            &mut accounts,
             &mut before
         ));
         assert!(!loading);
-        assert_eq!(account, unavailable());
+        assert_eq!(accounts[0].state, unavailable());
         assert!(before.is_none());
         // Late result after expiry: the request id is unchanged, so it is still applied.
         assert!(result_is_visible(request, request, true));
@@ -5853,7 +6949,7 @@ mod tests {
             request,
             request,
             &mut loading,
-            &mut account,
+            &mut accounts,
             &mut before
         ));
     }
@@ -5871,17 +6967,17 @@ mod tests {
 
     #[test]
     fn restore_only_replaces_a_checking_account() {
-        use lightcal::calendars::account::MicrosoftAccountState as S;
-        let mut account = S::Checking;
-        let mut before = Some(unavailable());
-        restore_account_after_check(&mut account, &mut before);
-        assert_eq!(account, unavailable());
+        use lightcal::calendars::account::AccountState as S;
+        let mut accounts = vec![test_entry(S::Checking)];
+        let mut before = Some(vec![test_entry(unavailable())]);
+        restore_accounts_after_check(&mut accounts, &mut before);
+        assert_eq!(accounts[0].state, unavailable());
         assert!(before.is_none());
 
-        let mut account = S::Disconnected;
-        let mut before = Some(unavailable());
-        restore_account_after_check(&mut account, &mut before);
-        assert_eq!(account, S::Disconnected);
+        let mut accounts = vec![test_entry(S::Disconnected)];
+        let mut before = Some(vec![test_entry(unavailable())]);
+        restore_accounts_after_check(&mut accounts, &mut before);
+        assert_eq!(accounts[0].state, S::Disconnected);
         assert!(before.is_none());
     }
 

@@ -148,23 +148,67 @@ export struct ShadedBand {
 }
 
 // One connected account (or Windows/ICS source) on Settings → Accounts.
-// `id`: "outlook", "google", "windows", or an "ics:…" source id.
-// `notice-kind`: 0 none, 1 quiet line (offline or info), 2 amber attention
-// strip with one action.
+// `id`: "account:outlook:{key}", "account:google:{key}", "windows", or an "ics:…" source id.
+// `provider-kind`: "google", "outlook", "ics", or "windows".
+// `notice-kind`: 0 none, 1 quiet line (offline or info), 2 amber attention strip with one action,
+// 3 quiet teal check confirmation with OK, 4 accent inline confirmation with Keep / Cancel.
 export struct AccountCardItem {
     id: string,
+    provider-kind: string,
     title: string,
     initial: string,
     detail: string,
+    collapsed: bool,
+    collapsible: bool,
     notice: string,
     notice-kind: int,
     notice-offline: bool,
     action-label: string,
+    secondary-action-label: string,
     can-refresh: bool,
+    can-reconnect: bool,
+    reconnect-label: string,
+    can-bulk-toggle: bool,
+    bulk-toggle-label: string,
+    bulk-toggle-select-all: bool,
     can-disconnect: bool,
     disconnect-label: string,
     empty-text: string,
     sources: [CalendarSourceItem],
+}
+
+// Encrypted credential storage recovery card (accounts.dpapi / credentials.dpapi / Keychain).
+// `severity`: 1 warn amber, 2 err red, 3 accent done.
+export struct StorageCardData {
+    visible: bool,
+    name: string,
+    sub: string,
+    severity: int,
+    head: string,
+    body: string,
+    files: [string],
+    can-try-now: bool,
+    can-start-over: bool,
+    confirming: bool,
+    running: bool,
+    can-show-folder: bool,
+    can-ok: bool,
+    try-now-label: string,
+    start-over-label: string,
+    cancel-label: string,
+    show-folder-label: string,
+    ok-label: string,
+    note-text: string,
+}
+
+// Inline prompt shown inside Add an account when an expired ID-less legacy account exists.
+export struct LegacyAddPromptData {
+    visible: bool,
+    title: string,
+    desc: string,
+    reconnect-label: string,
+    add-another-label: string,
+    cancel-label: string,
 }
 
 // Settings and About copy added by the November 2026 refresh (ADR 0011).

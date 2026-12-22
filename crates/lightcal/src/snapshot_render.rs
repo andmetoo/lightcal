@@ -71,10 +71,12 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         provider_request: 0,
         connection_busy: false,
         connection_message: Default::default(),
+        connection_retryable: false,
         startup_warning: String::new(),
-        microsoft_account: lightcal::calendars::account::MicrosoftAccountState::Disconnected,
+        accounts: Vec::new(),
         provider_loading: false,
-        account_before_check: None,
+        accounts_before_check: None,
+        card_expanded: Default::default(),
         install_busy: false,
         install_status: String::new(),
         startup_mgr,
@@ -95,17 +97,12 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
         ics_dialog_open: false,
         sign_in_cancelled: false,
         active_sign_in: crate::ActiveSignIn::None,
-        held_microsoft: lightcal::calendars::account::MicrosoftAccountState::Disconnected,
-        held_google_connected: false,
-        held_google_needs_signin: false,
-        held_google_label: String::new(),
-        held_google_error: String::new(),
-        held_microsoft_error: String::new(),
-        google_connected: false,
-        google_needs_signin: false,
-        google_label: String::new(),
-        google_error: String::new(),
-        microsoft_error: String::new(),
+        held_account: None,
+        storage_issue: None,
+        decrypt_failures_in_process: 0,
+        storage_start_over: Default::default(),
+        pending_legacy_confirm: None,
+        pending_legacy_add_choice: None,
         ics_feed_errors: Default::default(),
         thanks_store: None,
         agenda: Default::default(),
@@ -513,7 +510,7 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
                     .enumerate()
                     .map(|(i, source)| {
                         let mut source = source.clone();
-                        source.id = format!("graph:fixture-{i}");
+                        source.id = format!("graph:legacy:fixture-{i}");
                         source.account_label = "Outlook".into();
                         source
                     })
@@ -523,7 +520,31 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
             };
             ctrl.calendars_is_empty = !connected;
             ctrl.calendars_access_denied = false;
-            ctrl.microsoft_account = state;
+            ctrl.accounts = if matches!(
+                state,
+                lightcal::calendars::account::AccountState::Disconnected
+            ) {
+                Vec::new()
+            } else {
+                vec![crate::accounts_ui::AccountEntry {
+                    provider: lightcal::secure_store::RefreshProvider::Microsoft,
+                    key: "legacy".into(),
+                    account_id: Some("ms-fixture".into()),
+                    label: match &state {
+                        lightcal::calendars::account::AccountState::Connected { label } => {
+                            label.clone()
+                        }
+                        _ => None,
+                    },
+                    state,
+                    error: String::new(),
+                    skipped: 0,
+                    client_id: None,
+                    client_secret: None,
+                    inline_notice: None,
+                    prune_missing_once: false,
+                }]
+            };
             ctrl.connection_busy = name == "connecting";
             ctrl.sync_to_ui(&ui);
             assert_eq!(
@@ -555,17 +576,27 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
             ctrl.provider.occurrences.clear();
             if partial {
                 for (i, source) in ctrl.provider.sources.iter_mut().enumerate() {
-                    source.id = format!("graph:permission-fixture-{i}");
+                    source.id = format!("graph:legacy:permission-fixture-{i}");
                     source.account_label = "Outlook".into();
                 }
-                ctrl.microsoft_account =
-                    lightcal::calendars::account::MicrosoftAccountState::Connected {
+                ctrl.accounts = vec![crate::accounts_ui::AccountEntry {
+                    provider: lightcal::secure_store::RefreshProvider::Microsoft,
+                    key: "legacy".into(),
+                    account_id: Some("ms-fixture".into()),
+                    label: Some("demo@example.invalid".into()),
+                    state: lightcal::calendars::account::AccountState::Connected {
                         label: Some("demo@example.invalid".into()),
-                    };
+                    },
+                    error: String::new(),
+                    skipped: 0,
+                    client_id: None,
+                    client_secret: None,
+                    inline_notice: None,
+                    prune_missing_once: false,
+                }];
             } else {
                 ctrl.provider.sources.clear();
-                ctrl.microsoft_account =
-                    lightcal::calendars::account::MicrosoftAccountState::Disconnected;
+                ctrl.accounts.clear();
             }
             ctrl.calendars_access_denied = true;
             ctrl.calendars_is_empty = !partial;
@@ -1146,17 +1177,38 @@ fn render_settings_snapshots(
         account_label: String::new(),
         color_hex: color.to_string(),
     };
+    let make_acc = |provider: lightcal::secure_store::RefreshProvider,
+                    key: &str,
+                    label: &str,
+                    state: Ms,
+                    error: &str| {
+        crate::accounts_ui::AccountEntry {
+            provider,
+            key: key.to_string(),
+            account_id: Some(format!("{key}-id")),
+            label: (!label.is_empty()).then(|| label.to_string()),
+            state,
+            error: error.to_string(),
+            skipped: 0,
+            client_id: None,
+            client_secret: None,
+            inline_notice: None,
+            prune_missing_once: false,
+        }
+    };
     let reset = |ctrl: &mut AppController| {
         ctrl.prefs.set_locale(LocaleCode::En);
         ctrl.settings_open = true;
         ctrl.provider = base_provider.clone();
         ctrl.provider.status = ProviderStatus::Available;
-        ctrl.microsoft_account = Ms::Disconnected;
-        ctrl.account_before_check = None;
-        ctrl.google_connected = false;
-        ctrl.google_needs_signin = false;
-        ctrl.google_label.clear();
-        ctrl.google_error.clear();
+        ctrl.accounts.clear();
+        ctrl.accounts_before_check = None;
+        ctrl.card_expanded.clear();
+        ctrl.storage_issue = None;
+        ctrl.decrypt_failures_in_process = 0;
+        ctrl.storage_start_over = Default::default();
+        ctrl.pending_legacy_confirm = None;
+        ctrl.pending_legacy_add_choice = None;
         ctrl.ics_feed_errors.clear();
         ctrl.connection_busy = false;
         ctrl.connection_message.clear();
@@ -1182,19 +1234,26 @@ fn render_settings_snapshots(
     // Connected Google (three calendars, two checked) and Outlook accounts.
     let connect = |ctrl: &mut AppController| {
         ctrl.provider.sources = vec![
-            source("google:personal", "Personal", "#D9822B"),
-            source("google:work", "Work", "#3B82C4"),
-            source("google:holidays", "Public holidays", "#2E9D5B"),
+            source("google:legacy:personal", "Personal", "#D9822B"),
+            source("google:legacy:work", "Work", "#3B82C4"),
+            source("google:legacy:holidays", "Public holidays", "#2E9D5B"),
         ];
         ctrl.prefs.selected_calendar_ids.clear();
         ctrl.prefs
             .selected_calendar_ids
-            .insert("google:personal".into());
+            .insert("google:legacy:personal".into());
         ctrl.prefs
             .selected_calendar_ids
-            .insert("google:work".into());
-        ctrl.google_connected = true;
-        ctrl.google_label = "alex@example.com".into();
+            .insert("google:legacy:work".into());
+        ctrl.accounts = vec![make_acc(
+            lightcal::secure_store::RefreshProvider::Google,
+            "legacy",
+            "alex@example.com",
+            Ms::Connected {
+                label: Some("alex@example.com".into()),
+            },
+            "",
+        )];
     };
     let themes = [ThemePreference::Light, ThemePreference::Dark];
     let shot = |ctrl: &mut AppController, name: &str| -> std::io::Result<()> {
@@ -1258,7 +1317,7 @@ fn render_settings_snapshots(
     shot(ctrl, "accounts-first-run")?;
 
     ctrl.connection_busy = true;
-    ctrl.active_sign_in = crate::ActiveSignIn::Google;
+    ctrl.active_sign_in = crate::ActiveSignIn::Add(lightcal::secure_store::RefreshProvider::Google);
     shot(ctrl, "accounts-signing-in")?;
     ctrl.connection_busy = false;
 
@@ -1286,22 +1345,179 @@ fn render_settings_snapshots(
     // Needs attention (expired Google) and offline (Outlook).
     reset(ctrl);
     ctrl.settings_tab = 1;
-    ctrl.provider.sources = vec![source("graph:calendar", "Calendar", "#3B82C4")];
+    ctrl.provider.sources = vec![source("graph:legacy:calendar", "Calendar", "#3B82C4")];
     ctrl.prefs.selected_calendar_ids.clear();
     ctrl.prefs
         .selected_calendar_ids
-        .insert("graph:calendar".into());
-    ctrl.google_needs_signin = true;
-    ctrl.google_label = "alex@example.com".into();
-    ctrl.microsoft_account = Ms::Unavailable {
+        .insert("graph:legacy:calendar".into());
+    ctrl.accounts = vec![
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Microsoft,
+            "legacy",
+            "alex@work.example",
+            Ms::Unavailable {
+                saved_credentials: true,
+            },
+            "",
+        ),
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Google,
+            "legacy",
+            "alex@example.com",
+            Ms::NeedsSignIn,
+            "",
+        ),
+    ];
+    shot(ctrl, "accounts-attention-offline")?;
+    ctrl.accounts = vec![
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Microsoft,
+            "legacy",
+            "alex@work.example",
+            Ms::NeedsSignIn,
+            "",
+        ),
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Google,
+            "legacy",
+            "alex@example.com",
+            Ms::Connected {
+                label: Some("alex@example.com".into()),
+            },
+            "Network unavailable; try refreshing again",
+        ),
+    ];
+    shot(ctrl, "accounts-outlook-expired-google-error")?;
+
+    // Multi-account snapshots (ADR 0018 + Stage 0 design).
+    reset(ctrl);
+    ctrl.settings_tab = 1;
+    ctrl.provider.sources = vec![
+        source("graph:1111aaaa:work", "Work", "#0B6A9E"),
+        source("graph:1111aaaa:sync", "Design Syncs", "#0F766E"),
+        source("graph:2222bbbb:adv", "Advisory", "#0B6A9E"),
+        source("google:3333cccc:clients", "Clients", "#3B82C4"),
+        source("google:3333cccc:deadlines", "Deadlines", "#0F766E"),
+        source("google:4444dddd:personal", "Personal", "#D9822B"),
+        source("google:4444dddd:family", "Family", "#2E9D5B"),
+    ];
+    ctrl.prefs.selected_calendar_ids.clear();
+    for id in [
+        "graph:1111aaaa:work",
+        "graph:1111aaaa:sync",
+        "graph:2222bbbb:adv",
+        "google:3333cccc:clients",
+        "google:4444dddd:personal",
+        "google:4444dddd:family",
+    ] {
+        ctrl.prefs.selected_calendar_ids.insert(id.into());
+    }
+    ctrl.accounts = vec![
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Microsoft,
+            "1111aaaa",
+            "alex@company.com",
+            Ms::Connected {
+                label: Some("alex@company.com".into()),
+            },
+            "",
+        ),
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Microsoft,
+            "2222bbbb",
+            "alex@consulting.eu",
+            Ms::Connected {
+                label: Some("alex@consulting.eu".into()),
+            },
+            "",
+        ),
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Google,
+            "3333cccc",
+            "alex@studio.io",
+            Ms::Connected {
+                label: Some("alex@studio.io".into()),
+            },
+            "",
+        ),
+        make_acc(
+            lightcal::secure_store::RefreshProvider::Google,
+            "4444dddd",
+            "alex@gmail.com",
+            Ms::Connected {
+                label: Some("alex@gmail.com".into()),
+            },
+            "",
+        ),
+    ];
+    ctrl.card_expanded
+        .insert("account:google:3333cccc".into(), true);
+    shot(ctrl, "accounts-multi")?;
+
+    // Long locale verification for multi-account layout.
+    ctrl.prefs.set_locale(LocaleCode::Ru);
+    ctrl.prefs.theme = ThemePreference::Light;
+    ctrl.sync_to_ui(ui);
+    helper.render_to_png(
+        &out_dir.join("settings-accounts-multi-light-ru.png"),
+        476,
+        456,
+    )?;
+    ctrl.prefs.set_locale(LocaleCode::De);
+    ctrl.sync_to_ui(ui);
+    helper.render_to_png(
+        &out_dir.join("settings-accounts-multi-light-de.png"),
+        476,
+        456,
+    )?;
+    ctrl.prefs.set_locale(LocaleCode::En);
+
+    // One expired account among working ones (strip visible even while collapsed).
+    ctrl.accounts[0].state = Ms::NeedsSignIn;
+    ctrl.accounts[2].state = Ms::Unavailable {
         saved_credentials: true,
     };
-    shot(ctrl, "accounts-attention-offline")?;
-    ctrl.microsoft_account = Ms::NeedsSignIn;
-    ctrl.google_needs_signin = false;
-    ctrl.google_connected = true;
-    ctrl.google_error = "Network unavailable; try refreshing again".into();
-    shot(ctrl, "accounts-outlook-expired-google-error")?;
+    ctrl.card_expanded.clear();
+    shot(ctrl, "accounts-multi-expired")?;
+
+    // Add an account view at 5/5 Outlook limit and 2/5 Google.
+    reset(ctrl);
+    ctrl.settings_tab = 1;
+    ctrl.add_account_open = true;
+    for i in 0..5 {
+        ctrl.accounts.push(make_acc(
+            lightcal::secure_store::RefreshProvider::Microsoft,
+            &format!("0000000{i}"),
+            &format!("user{i}@org.com"),
+            Ms::Connected {
+                label: Some(format!("user{i}@org.com")),
+            },
+            "",
+        ));
+    }
+    for i in 0..2 {
+        ctrl.accounts.push(make_acc(
+            lightcal::secure_store::RefreshProvider::Google,
+            &format!("aaaa000{i}"),
+            &format!("alex{i}@gmail.com"),
+            Ms::Connected {
+                label: Some(format!("alex{i}@gmail.com")),
+            },
+            "",
+        ));
+    }
+    shot(ctrl, "accounts-add-limit")?;
+
+    // Storage recovery card (2nd decrypt failure / Start over).
+    reset(ctrl);
+    ctrl.settings_tab = 1;
+    ctrl.provider.sources.clear();
+    ctrl.storage_issue = Some(lightcal::calendars::StorageIssue::DecryptFailed {
+        legacy: false,
+        message: "simulated".into(),
+    });
+    ctrl.decrypt_failures_in_process = 2;
+    shot(ctrl, "accounts-storage-error")?;
 
     // No selection, no calendars, add account over existing accounts.
     reset(ctrl);
@@ -1313,9 +1529,15 @@ fn render_settings_snapshots(
     shot(ctrl, "accounts-add")?;
     ctrl.add_account_open = false;
     ctrl.provider.sources.clear();
-    ctrl.microsoft_account = Ms::Connected {
-        label: Some("alex@work.example".into()),
-    };
+    ctrl.accounts = vec![make_acc(
+        lightcal::secure_store::RefreshProvider::Microsoft,
+        "legacy",
+        "alex@work.example",
+        Ms::Connected {
+            label: Some("alex@work.example".into()),
+        },
+        "",
+    )];
     shot(ctrl, "accounts-no-calendars")?;
 
     // Windows calendars: access denied, plus an ICS feed.
@@ -1482,7 +1704,7 @@ fn render_settings_snapshots(
         }
         ctrl.settings_tab = 1;
         ctrl.provider.sources.clear();
-        ctrl.google_connected = false;
+        ctrl.accounts.clear();
         ctrl.prefs.theme = ThemePreference::Light;
         ctrl.sync_to_ui(ui);
         helper.render_to_png(

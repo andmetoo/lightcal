@@ -1,8 +1,9 @@
 //! Google Calendar delegated read-only API and desktop PKCE sign-in.
+use super::account::{AccountIdentity, AuthTokens, IdentityError};
 use super::{random_key, range};
 use crate::{
     platform::{ProviderSnapshot, ProviderStatus},
-    secure_store::{Credentials, SecureStore},
+    secure_store::{RefreshProvider, SecureStore, StoredAccount},
 };
 use base64::Engine;
 use calendar_core::{CalendarOccurrence, CalendarSource, LocalDate};
@@ -84,7 +85,7 @@ pub fn connect(
     client_id: &str,
     client_secret: &str,
     open_browser: impl FnOnce(String),
-) -> Result<String, String> {
+) -> Result<AuthTokens, String> {
     if !valid_client_id(client_id) {
         return Err("Configure a Google Desktop OAuth client ID first".into());
     }
@@ -111,7 +112,7 @@ pub fn connect(
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
         ("access_type", "offline"),
-        ("prompt", "consent"),
+        ("prompt", "select_account consent"),
     ]);
     open_browser(auth.into());
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -170,11 +171,46 @@ pub fn connect(
             ("code_verifier", &verifier),
         ],
     )?;
-    response["refresh_token"]
+    let refresh_token = response["refresh_token"]
         .as_str()
         .filter(|s| !s.is_empty())
         .map(String::from)
-        .ok_or_else(|| "Google did not grant offline calendar access; reconnect and consent".into())
+        .ok_or_else(|| {
+            "Google did not grant offline calendar access; reconnect and consent".to_string()
+        })?;
+    let access_token = response["access_token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| "Google returned no calendar access token".to_string())?;
+    Ok(AuthTokens {
+        access_token,
+        refresh_token,
+    })
+}
+
+/// Extracts account identity from Google `calendarList` items.
+pub fn extract_identity(calendars: &[Value]) -> Result<AccountIdentity, IdentityError> {
+    let primary = calendars
+        .iter()
+        .find(|calendar| calendar["primary"].as_bool() == Some(true))
+        .and_then(|calendar| calendar["id"].as_str())
+        .filter(|id| !id.is_empty())
+        .ok_or(IdentityError::NoCalendarToRead)?;
+    Ok(AccountIdentity {
+        account_id: primary.to_string(),
+        label: primary.contains('@').then(|| primary.to_string()),
+    })
+}
+
+/// Reads the signed-in Google account's primary calendar ID without any extra OAuth scope.
+pub fn fetch_identity(access_token: &str) -> Result<AccountIdentity, IdentityError> {
+    let calendars = pages(
+        "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=100",
+        access_token,
+    )
+    .map_err(IdentityError::CalendarRequestFailed)?;
+    extract_identity(&calendars)
 }
 
 fn callback_code(line: &str, expected_state: &str) -> Result<Option<String>, String> {
@@ -219,6 +255,7 @@ pub struct GoogleQuery {
     pub snapshot: ProviderSnapshot,
     pub needs_signin: bool,
     pub label: Option<String>,
+    pub discovered_identity: Option<AccountIdentity>,
     pub skipped: usize,
 }
 
@@ -227,24 +264,18 @@ pub fn query(
     client_id: &str,
     client_secret: &str,
     selected: &BTreeSet<String>,
-    credentials: &mut Credentials,
+    account: &StoredAccount,
     store: &SecureStore,
 ) -> Result<GoogleQuery, String> {
-    let configured = credentials.google_client_id.clone();
-    let client_id = configured.as_deref().unwrap_or(client_id);
-    let stored_secret = credentials.google_client_secret.clone();
-    let client_secret = stored_secret.as_deref().unwrap_or(client_secret);
+    let client_id = account.client_id.as_deref().unwrap_or(client_id);
+    let client_secret = account.client_secret.as_deref().unwrap_or(client_secret);
     if !valid_client_id(client_id) {
         return Err("Set the Google Desktop client ID before refreshing".into());
     }
     if !valid_client_secret(client_secret) {
         return Err("Set the Google Desktop client secret before refreshing".into());
     }
-    let refresh = credentials
-        .google_refresh_token
-        .clone()
-        .ok_or("Connect Google first")?;
-    let refresh = refresh.as_str();
+    let refresh = account.refresh_token.as_str();
     let response = crate::net::post_form_detailed(
         TOKEN_URL,
         &[
@@ -259,25 +290,28 @@ pub fn query(
         .as_str()
         .ok_or("Google returned no calendar access token")?;
     if let Some(rotated) = response["refresh_token"].as_str() {
-        credentials.google_refresh_token = Some(rotated.to_string());
         // Lock only for this local write; skipped if the account was disconnected meanwhile.
         crate::secure_store::save_rotated_token(
             store,
-            crate::secure_store::RefreshProvider::Google,
+            RefreshProvider::Google,
+            &account.key,
             refresh,
             rotated,
-        )?;
+        )
+        .map_err(String::from)?;
     }
     let calendars = pages(
         "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=100",
         token,
     )?;
-    let label = calendars
-        .iter()
-        .find(|calendar| calendar["primary"].as_bool() == Some(true))
-        .and_then(|calendar| calendar["id"].as_str())
-        .filter(|id| id.contains('@'))
-        .map(str::to_string);
+    let discovered_identity = extract_identity(&calendars).ok();
+    let label = discovered_identity
+        .as_ref()
+        .and_then(|id| id.label.clone())
+        .or_else(|| account.label.clone());
+    let account_label = label
+        .clone()
+        .unwrap_or_else(|| "Google Calendar".to_string());
     let (from, to) = range(anchor);
     let mut skipped = 0;
     let mut errors: Vec<String> = Vec::new();
@@ -290,7 +324,7 @@ pub fn query(
         let remote_id = calendar["id"]
             .as_str()
             .ok_or("Google returned a calendar without an ID")?;
-        let id = format!("google:{remote_id}");
+        let id = format!("google:{}:{remote_id}", account.key);
         let color = calendar["backgroundColor"]
             .as_str()
             .filter(|s| {
@@ -300,7 +334,7 @@ pub fn query(
         snapshot.sources.push(CalendarSource {
             id: id.clone(),
             name: calendar["summary"].as_str().unwrap_or("Google").into(),
-            account_label: "Google Calendar".into(),
+            account_label: account_label.clone(),
             color_hex: color.into(),
         });
         if !selected.contains(&id) {
@@ -344,6 +378,7 @@ pub fn query(
         snapshot,
         needs_signin: false,
         label,
+        discovered_identity,
         skipped,
     })
 }

@@ -8,13 +8,13 @@ import { Theme, Motion } from "theme.slint";
 import { CalendarView } from "calendar.slint";
 import { SettingsView } from "settings.slint";
 import { Button, Icon } from "controls.slint";
-import { CalendarDateSize, CalendarDecoration, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, SettingsStrings, MenuEntry, LocalEditorText, LocalCardData } from "types.slint";
+import { CalendarDateSize, CalendarDecoration, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, LegacyAddPromptData, SettingsStrings, StorageCardData, MenuEntry, LocalEditorText, LocalCardData } from "types.slint";
 
 export { Theme, Motion }
 export { KoiSchool, KoiSwim } from "koi.slint";
 export { WinterSnowFlakes, SnowFlakeSpec } from "garland.slint";
 export { ThanksPrompt } from "thanks.slint";
-export { CalendarDateSize, CalendarDecoration, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, SettingsStrings }
+export { CalendarDateSize, CalendarDecoration, MarkColor, DayCellData, MonthViewData, CalendarSourceItem, WeekdayChipItem, AgendaEventItem, AgendaChipRow, ShadedBand, AccountCardItem, LegacyAddPromptData, SettingsStrings, StorageCardData }
 
 export component AppWindow inherits Window {
     in property <bool> macos: false;
@@ -220,6 +220,7 @@ export component AppWindow inherits Window {
     in property <bool> can-disconnect-microsoft;
     in property <bool> can-refresh-calendars;
     in property <string> connection-message;
+    in property <bool> connection-retryable: false;
     in property <string> startup-warning: "";
     in property <string> dismiss-label-text: "Dismiss";
     in property <string> connect-microsoft-label;
@@ -335,6 +336,17 @@ export component AppWindow inherits Window {
     // November 2026 settings refresh (ADR 0011).
     in property <SettingsStrings> settings-strings;
     in property <[AccountCardItem]> account-cards: [];
+    in property <StorageCardData> storage-card;
+    in property <LegacyAddPromptData> legacy-add-prompt;
+    in property <int> google-account-count: 0;
+    in property <int> outlook-account-count: 0;
+    in property <bool> google-at-limit: false;
+    in property <bool> outlook-at-limit: false;
+    in property <string> google-limit-desc: "";
+    in property <string> outlook-limit-desc: "";
+    in property <bool> can-refresh-accounts: false;
+    in property <string> expand-label: "Expand calendars";
+    in property <string> collapse-label: "Collapse calendars";
     in property <LocalCardData> local-card;
     callback local-ok();
     callback local-show-folder();
@@ -342,6 +354,21 @@ export component AppWindow inherits Window {
     callback local-ask-start-over();
     callback local-start-over();
     callback local-keep();
+    callback storage-try-now();
+    callback storage-ask-start-over();
+    callback storage-start-over();
+    callback storage-cancel-start-over();
+    callback storage-show-folder();
+    callback storage-ok();
+    callback toggle-account-card(string);
+    callback account-card-action(string);
+    callback account-card-secondary-action(string);
+    callback reconnect-account(string);
+    callback bulk-toggle-account-sources(string, bool);
+    callback disconnect-account(string);
+    callback legacy-add-reconnect();
+    callback legacy-add-another();
+    callback legacy-add-cancel();
     // Shortcut parts for key caps, e.g. ["Ctrl", "Alt", "K"]; empty when unset.
     in property <[string]> shortcut-keys: [];
     in property <bool> install-configured: false;
@@ -660,6 +687,7 @@ export component AppWindow inherits Window {
         connection-busy: root.connection-busy;
         sign-in-cancelled: root.sign-in-cancelled;
         connection-message: root.connection-message;
+        connection-retryable: root.connection-retryable;
         provider-loading: root.provider-loading;
         label-language-text: root.label-language-text;
         startup-status-text: root.startup-status-text;
@@ -699,6 +727,17 @@ export component AppWindow inherits Window {
         current-theme-code: root.current-theme-code;
         copy: root.settings-strings;
         account-cards: root.account-cards;
+        storage-card: root.storage-card;
+        legacy-add-prompt: root.legacy-add-prompt;
+        google-account-count: root.google-account-count;
+        outlook-account-count: root.outlook-account-count;
+        google-at-limit: root.google-at-limit;
+        outlook-at-limit: root.outlook-at-limit;
+        google-limit-desc: root.google-limit-desc;
+        outlook-limit-desc: root.outlook-limit-desc;
+        can-refresh-accounts: root.can-refresh-accounts;
+        expand-label: root.expand-label;
+        collapse-label: root.collapse-label;
         local-card: root.local-card;
         local-ok() => { root.local-ok(); }
         local-show-folder() => { root.local-show-folder(); }
@@ -706,6 +745,21 @@ export component AppWindow inherits Window {
         local-ask-start-over() => { root.local-ask-start-over(); }
         local-start-over() => { root.local-start-over(); }
         local-keep() => { root.local-keep(); }
+        storage-try-now() => { root.storage-try-now(); }
+        storage-ask-start-over() => { root.storage-ask-start-over(); }
+        storage-start-over() => { root.storage-start-over(); }
+        storage-cancel-start-over() => { root.storage-cancel-start-over(); }
+        storage-show-folder() => { root.storage-show-folder(); }
+        storage-ok() => { root.storage-ok(); }
+        toggle-account-card(arg0) => { root.toggle-account-card(arg0); }
+        account-card-action(arg0) => { root.account-card-action(arg0); }
+        account-card-secondary-action(arg0) => { root.account-card-secondary-action(arg0); }
+        reconnect-account(arg0) => { root.reconnect-account(arg0); }
+        bulk-toggle-account-sources(arg0, arg1) => { root.bulk-toggle-account-sources(arg0, arg1); }
+        disconnect-account(arg0) => { root.disconnect-account(arg0); }
+        legacy-add-reconnect() => { root.legacy-add-reconnect(); }
+        legacy-add-another() => { root.legacy-add-another(); }
+        legacy-add-cancel() => { root.legacy-add-cancel(); }
         close-settings() => { root.close-settings(); }
         open-settings(arg0) => { root.open-settings(arg0); }
         dismiss-startup-warning() => { root.dismiss-startup-warning(); }

@@ -148,15 +148,32 @@ fn removing_native_sources_disables_and_persists_only_the_native_connection() {
     let mut ctrl = controller(&directory);
     ctrl.prefs
         .selected_calendar_ids
-        .insert("google:work".into());
-    ctrl.google_connected = true;
+        .insert("google:legacy:work".into());
+    ctrl.accounts.push(crate::accounts_ui::AccountEntry {
+        provider: lightcal::secure_store::RefreshProvider::Google,
+        key: "legacy".into(),
+        account_id: Some("alex@example.com".into()),
+        label: Some("alex@example.com".into()),
+        state: lightcal::calendars::account::AccountState::Connected {
+            label: Some("alex@example.com".into()),
+        },
+        error: String::new(),
+        skipped: 0,
+        client_id: None,
+        client_secret: None,
+        inline_notice: None,
+        prune_missing_once: false,
+    });
     for id in ["mac:fixture", "win:fixture"] {
         ctrl.prefs.windows_calendars_enabled = true;
         assert!(ctrl.disconnect_native_source(id));
         assert!(!ctrl.prefs.windows_calendars_enabled);
         assert!(!ctrl.store.load().preferences.windows_calendars_enabled);
-        assert!(ctrl.google_connected);
-        assert!(ctrl.prefs.selected_calendar_ids.contains("google:work"));
+        assert_eq!(ctrl.accounts.len(), 1);
+        assert!(ctrl
+            .prefs
+            .selected_calendar_ids
+            .contains("google:legacy:work"));
     }
     ctrl.prefs.windows_calendars_enabled = true;
     for id in ["google:work", "graph:work", "ics:feed", "macaroni"] {
@@ -243,10 +260,12 @@ fn controller(dir: &std::path::Path) -> AppController {
         provider_request: 0,
         connection_busy: false,
         connection_message: Default::default(),
+        connection_retryable: false,
         startup_warning: String::new(),
-        microsoft_account: lightcal::calendars::account::MicrosoftAccountState::Disconnected,
+        accounts: Vec::new(),
         provider_loading: false,
-        account_before_check: None,
+        accounts_before_check: None,
+        card_expanded: Default::default(),
         install_busy: false,
         install_status: String::new(),
         startup_mgr: StartupManager::from_env(dir),
@@ -276,17 +295,12 @@ fn controller(dir: &std::path::Path) -> AppController {
         ics_dialog_open: false,
         sign_in_cancelled: false,
         active_sign_in: ActiveSignIn::None,
-        held_microsoft: lightcal::calendars::account::MicrosoftAccountState::Disconnected,
-        held_google_connected: false,
-        held_google_needs_signin: false,
-        held_google_label: String::new(),
-        held_google_error: String::new(),
-        held_microsoft_error: String::new(),
-        google_connected: false,
-        google_needs_signin: false,
-        google_label: String::new(),
-        google_error: String::new(),
-        microsoft_error: String::new(),
+        held_account: None,
+        storage_issue: None,
+        decrypt_failures_in_process: 0,
+        storage_start_over: Default::default(),
+        pending_legacy_confirm: None,
+        pending_legacy_add_choice: None,
         ics_feed_errors: Default::default(),
         thanks_store: None,
         agenda: Default::default(),
@@ -546,29 +560,32 @@ fn expired_google_account_restores_saved_reconnect_configuration() {
                 sources: Vec::new(),
                 occurrences: Vec::new(),
             },
-            microsoft: lightcal::calendars::account::MicrosoftAccountState::Disconnected,
-            google_connected: false,
-            google_needs_signin: true,
-            google_configuration: Some(lightcal::calendars::GoogleConfiguration {
-                client_id: "1234567890-fixture.apps.googleusercontent.com".into(),
-                client_secret: "fixture-desktop-secret".into(),
-            }),
-            google_label: None,
-            google_error: String::new(),
-            google_skipped: 0,
-            microsoft_error: String::new(),
+            accounts: vec![lightcal::calendars::account::LoadedAccount {
+                provider: lightcal::secure_store::RefreshProvider::Google,
+                key: "legacy".into(),
+                account_id: None,
+                label: None,
+                state: lightcal::calendars::account::AccountState::NeedsSignIn,
+                error: String::new(),
+                skipped: 0,
+                client_id: Some("1234567890-fixture.apps.googleusercontent.com".into()),
+                client_secret: Some("fixture-desktop-secret".into()),
+            }],
             ics_feed_errors: Default::default(),
+            storage_issue: None,
         },
         ui.as_weak(),
     );
     assert!(ui.get_google_needs_signin());
     let ctrl = ctrl.borrow();
-    assert!(lightcal::calendars::google::valid_client_id(
-        &ctrl.prefs.google_client_id
-    ));
-    assert!(lightcal::calendars::google::valid_client_secret(
-        &ctrl.prefs.google_client_secret
-    ));
+    assert_eq!(
+        ctrl.accounts[0].client_id.as_deref(),
+        Some("1234567890-fixture.apps.googleusercontent.com")
+    );
+    assert_eq!(
+        ctrl.accounts[0].client_secret.as_deref(),
+        Some("fixture-desktop-secret")
+    );
     let preferences = serde_json::to_string(&ctrl.prefs).unwrap();
     assert!(!preferences.contains("fixture-desktop-secret"));
     ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
@@ -786,8 +803,21 @@ fn settings_recovery_controls_remain_reachable() {
     // Account cards: refresh, expired sign-in and calendar selection.
     let mut ctrl = controller(&dir);
     ctrl.settings_tab = 1;
-    ctrl.google_connected = true;
-    ctrl.google_error = "Network unavailable; try refreshing again".into();
+    ctrl.accounts = vec![crate::accounts_ui::AccountEntry {
+        provider: lightcal::secure_store::RefreshProvider::Google,
+        key: "legacy".into(),
+        account_id: Some("alex@example.com".into()),
+        label: Some("alex@example.com".into()),
+        state: lightcal::calendars::account::AccountState::Connected {
+            label: Some("alex@example.com".into()),
+        },
+        error: "Network unavailable; try refreshing again".into(),
+        skipped: 0,
+        client_id: None,
+        client_secret: None,
+        inline_notice: None,
+        prune_missing_once: false,
+    }];
     ctrl.sync_to_ui(&ui);
     assert!(ui.get_google_connected());
     assert!(!ui.get_google_needs_signin());
@@ -797,11 +827,11 @@ fn settings_recovery_controls_remain_reachable() {
     renderer
         .render_to_png(&dir.join("google-retry.png"), 476, 456)
         .unwrap();
-    // The On this PC card sits above, so locate the account refresh button by accessible label.
+    // Single global refresh button in the Connected accounts header.
     let refresh_btn =
         ElementHandle::find_by_accessible_label(&ui, &ui.get_settings_strings().refresh_label)
             .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
-            .expect("Google card refresh button");
+            .expect("header refresh button");
     let refresh_pos = element_center(&refresh_btn);
     click(&ui, refresh_pos.x, refresh_pos.y);
     assert!(
@@ -809,21 +839,24 @@ fn settings_recovery_controls_remain_reachable() {
         "A failed Google query still offers manual refresh"
     );
 
-    ctrl.google_connected = false;
-    ctrl.google_needs_signin = true;
-    ctrl.google_error.clear();
+    ctrl.accounts[0].state = lightcal::calendars::account::AccountState::NeedsSignIn;
+    ctrl.accounts[0].error.clear();
     ctrl.sync_to_ui(&ui);
     assert!(!ui.get_google_connected());
     assert!(ui.get_google_needs_signin());
     let reconnected = Rc::new(Cell::new(false));
     let observed = reconnected.clone();
-    ui.on_choose_google_account(move || observed.set(true));
+    ui.on_account_card_action(move |id| {
+        if id == "account:google:legacy" {
+            observed.set(true);
+        }
+    });
     renderer
         .render_to_png(&dir.join("google-expired.png"), 476, 456)
         .unwrap();
     let sign_in_label = (0..ui.get_account_cards().row_count())
         .filter_map(|i| ui.get_account_cards().row_data(i))
-        .find(|card| card.id == "google")
+        .find(|card| card.id == "account:google:legacy")
         .expect("Google card")
         .action_label;
     click_label(&ui, &sign_in_label);
@@ -832,11 +865,12 @@ fn settings_recovery_controls_remain_reachable() {
         "An expired Google account offers Sign in"
     );
 
-    ctrl.google_connected = true;
-    ctrl.google_needs_signin = false;
+    ctrl.accounts[0].state = lightcal::calendars::account::AccountState::Connected {
+        label: Some("alex@example.com".into()),
+    };
     ctrl.calendars_access_denied = true;
     ctrl.provider.sources.push(calendar_core::CalendarSource {
-        id: "google:fixture".into(),
+        id: "google:legacy:fixture".into(),
         name: "Readable calendar".into(),
         account_label: "Google Calendar".into(),
         color_hex: "#008573".into(),
@@ -844,7 +878,7 @@ fn settings_recovery_controls_remain_reachable() {
     ctrl.sync_to_ui(&ui);
     let selected = Rc::new(Cell::new(false));
     let observed = selected.clone();
-    ui.on_toggle_calendar_source(move |id| observed.set(id == "google:fixture"));
+    ui.on_toggle_calendar_source(move |id| observed.set(id == "google:legacy:fixture"));
     renderer
         .render_to_png(&dir.join("mixed-permission-denied.png"), 476, 456)
         .unwrap();
@@ -860,6 +894,14 @@ fn settings_recovery_controls_remain_reachable() {
     let privacy_opened = Rc::new(Cell::new(false));
     let observed = privacy_opened.clone();
     ui.on_open_privacy_settings(move || observed.set(true));
+    let weak_ui = ui.as_weak();
+    ui.on_account_card_action(move |id| {
+        if id == "windows" {
+            if let Some(w) = weak_ui.upgrade() {
+                w.invoke_open_privacy_settings();
+            }
+        }
+    });
     refreshed.set(false);
     let privacy_label = (0..ui.get_account_cards().row_count())
         .filter_map(|i| ui.get_account_cards().row_data(i))
@@ -871,10 +913,11 @@ fn settings_recovery_controls_remain_reachable() {
         privacy_opened.get(),
         "Permission recovery remains reachable"
     );
+    scroll(&ui, 1000.0);
     let refresh_btn =
         ElementHandle::find_by_accessible_label(&ui, &ui.get_settings_strings().refresh_label)
-            .last()
-            .expect("Windows card refresh button");
+            .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+            .expect("header refresh button");
     let refresh_pos = element_center(&refresh_btn);
     click(&ui, refresh_pos.x, refresh_pos.y);
     assert!(refreshed.get(), "Permission recovery still offers a retry");
@@ -1295,7 +1338,7 @@ fn failed_startup_and_unconfigured_connections_use_the_selected_language() {
 fn rejected_ics_inputs_and_provider_card_failures_are_translated_at_presentation() {
     use lightcal::i18n::{calendar_failure_text, CalendarFailure};
     let (ui, _, ctrl, dir) = settings_window(1, "translated-calendar-failures");
-    let mut credentials = lightcal::secure_store::Credentials::default();
+    let mut credentials = lightcal::secure_store::AccountsStoreData::default();
     let name_error =
         lightcal::calendars::add_feed(&mut credentials, "", "https://example.test/basic.ics")
             .unwrap_err();
@@ -1310,18 +1353,41 @@ fn rejected_ics_inputs_and_provider_card_failures_are_translated_at_presentation
     let oversized = "x".repeat(8 * 1024 * 1024 + 1);
     let size_error = lightcal::calendars::ics::parse(
         &oversized,
-        &credentials.ics[0],
+        &credentials.ics[0].to_subscription(),
         ctrl.borrow().cal_state.today,
         rrule::Tz::UTC,
     )
     .unwrap_err();
     {
         let mut c = ctrl.borrow_mut();
-        c.google_connected = true;
-        c.google_error = "Google sign-in timed out; try connecting again".into();
-        c.microsoft_account =
-            lightcal::calendars::account::MicrosoftAccountState::Connected { label: None };
-        c.microsoft_error = "Invalid Microsoft calendar response".into();
+        c.accounts = vec![
+            crate::accounts_ui::AccountEntry {
+                provider: lightcal::secure_store::RefreshProvider::Microsoft,
+                key: "legacy".into(),
+                account_id: None,
+                label: None,
+                state: lightcal::calendars::account::AccountState::Connected { label: None },
+                error: "Invalid Microsoft calendar response".into(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+                inline_notice: None,
+                prune_missing_once: false,
+            },
+            crate::accounts_ui::AccountEntry {
+                provider: lightcal::secure_store::RefreshProvider::Google,
+                key: "legacy".into(),
+                account_id: None,
+                label: None,
+                state: lightcal::calendars::account::AccountState::Connected { label: None },
+                error: "Google sign-in timed out; try connecting again".into(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+                inline_notice: None,
+                prune_missing_once: false,
+            },
+        ];
         c.provider.sources.push(calendar_core::CalendarSource {
             id: "ics:fixture".into(),
             name: "Holidays".into(),
@@ -1348,8 +1414,8 @@ fn rejected_ics_inputs_and_provider_card_failures_are_translated_at_presentation
         }
         let cards: Vec<_> = ui.get_account_cards().iter().collect();
         for (id, kind) in [
-            ("google", CalendarFailure::SignInTimeout),
-            ("outlook", CalendarFailure::InvalidResponse),
+            ("account:google:legacy", CalendarFailure::SignInTimeout),
+            ("account:outlook:legacy", CalendarFailure::InvalidResponse),
             ("ics:fixture", CalendarFailure::CalendarTooLarge),
         ] {
             let card = cards.iter().find(|c| c.id == id).unwrap();
@@ -3719,13 +3785,13 @@ fn account_cards_route_microsoft_google_and_per_feed_ics_errors_to_their_own_car
                 status: lightcal::platform::ProviderStatus::Available,
                 sources: vec![
                     calendar_core::CalendarSource {
-                        id: "graph:work".into(),
+                        id: "graph:legacy:work".into(),
                         name: "Work".into(),
                         account_label: "alex@contoso.com".into(),
                         color_hex: "#0078D4".into(),
                     },
                     calendar_core::CalendarSource {
-                        id: "google:primary".into(),
+                        id: "google:legacy:primary".into(),
                         name: "Personal".into(),
                         account_label: "alex@example.com".into(),
                         color_hex: "#008573".into(),
@@ -3745,17 +3811,36 @@ fn account_cards_route_microsoft_google_and_per_feed_ics_errors_to_their_own_car
                 ],
                 occurrences: Vec::new(),
             },
-            microsoft: lightcal::calendars::account::MicrosoftAccountState::Connected {
-                label: Some("alex@contoso.com".into()),
-            },
-            google_connected: true,
-            google_needs_signin: false,
-            google_configuration: None,
-            google_label: Some("alex@example.com".into()),
-            google_error: "Google calendar events failed: HTTP 503".into(),
-            google_skipped: 2,
-            microsoft_error: "Microsoft Graph events failed: HTTP 504".into(),
+            accounts: vec![
+                lightcal::calendars::account::LoadedAccount {
+                    provider: lightcal::secure_store::RefreshProvider::Microsoft,
+                    key: "legacy".into(),
+                    account_id: Some("ms-1".into()),
+                    label: Some("alex@contoso.com".into()),
+                    state: lightcal::calendars::account::AccountState::Connected {
+                        label: Some("alex@contoso.com".into()),
+                    },
+                    error: "Microsoft Graph events failed: HTTP 504".into(),
+                    skipped: 0,
+                    client_id: None,
+                    client_secret: None,
+                },
+                lightcal::calendars::account::LoadedAccount {
+                    provider: lightcal::secure_store::RefreshProvider::Google,
+                    key: "legacy".into(),
+                    account_id: Some("alex@example.com".into()),
+                    label: Some("alex@example.com".into()),
+                    state: lightcal::calendars::account::AccountState::Connected {
+                        label: Some("alex@example.com".into()),
+                    },
+                    error: "Google calendar events failed: HTTP 503".into(),
+                    skipped: 2,
+                    client_id: None,
+                    client_secret: None,
+                },
+            ],
             ics_feed_errors,
+            storage_issue: None,
         },
         ui.as_weak(),
     );
@@ -3767,11 +3852,11 @@ fn account_cards_route_microsoft_google_and_per_feed_ics_errors_to_their_own_car
             .find(|c| c.id == id)
             .unwrap_or_else(|| panic!("missing account card {id}"))
     };
-    let outlook = find_card("outlook");
+    let outlook = find_card("account:outlook:legacy");
     assert_eq!(outlook.notice_kind, 1);
     assert!(outlook.notice.contains("HTTP 504"));
 
-    let google = find_card("google");
+    let google = find_card("account:google:legacy");
     assert_eq!(google.notice_kind, 1);
     assert!(google.notice.contains("HTTP 503"));
     assert!(google.notice.contains("Google: 2 events could not be read"));
@@ -3788,15 +3873,15 @@ fn account_cards_route_microsoft_google_and_per_feed_ics_errors_to_their_own_car
     // and only a network failure gets the offline text and glyph.
     let outlook_after = |error: &str| {
         let mut c = ctrl.borrow_mut();
-        c.microsoft_account = lightcal::calendars::account::MicrosoftAccountState::Unavailable {
+        c.accounts[0].state = lightcal::calendars::account::AccountState::Unavailable {
             saved_credentials: true,
         };
-        c.microsoft_error = error.into();
+        c.accounts[0].error = error.into();
         c.sync_to_ui(&ui);
         let cards = ui.get_account_cards();
         (0..cards.row_count())
             .filter_map(|i| cards.row_data(i))
-            .find(|card| card.id == "outlook")
+            .find(|card| card.id == "account:outlook:legacy")
             .expect("outlook card")
     };
     let rejected = outlook_after("Authentication request failed (HTTP 400): invalid_client");
@@ -3936,12 +4021,26 @@ fn native_calendar_permission_copy_and_read_only_footer_follow_the_platform_and_
     let mut controller = ctrl.borrow_mut();
     controller.calendars_access_denied = true;
     controller.prefs.windows_calendars_enabled = true;
-    controller.google_connected = true;
+    controller.accounts.push(crate::accounts_ui::AccountEntry {
+        provider: lightcal::secure_store::RefreshProvider::Google,
+        key: "legacy".into(),
+        account_id: Some("alex@example.com".into()),
+        label: Some("alex@example.com".into()),
+        state: lightcal::calendars::account::AccountState::Connected {
+            label: Some("alex@example.com".into()),
+        },
+        error: String::new(),
+        skipped: 0,
+        client_id: None,
+        client_secret: None,
+        inline_notice: None,
+        prune_missing_once: false,
+    });
     controller
         .provider
         .sources
         .push(calendar_core::CalendarSource {
-            id: "google:fixture".into(),
+            id: "google:legacy:fixture".into(),
             name: "Work".into(),
             account_label: "Google".into(),
             color_hex: "#008573".into(),
@@ -3959,7 +4058,7 @@ fn native_calendar_permission_copy_and_read_only_footer_follow_the_platform_and_
             assert_eq!(native.notice_kind, 2);
             assert_eq!(native.action_label, strings.open_privacy);
             assert!(
-                cards.iter().any(|card| card.id == "google"
+                cards.iter().any(|card| card.id == "account:google:legacy"
                     && card.notice_kind == 0
                     && card.sources.row_count() == 1),
                 "System calendar permission must not block direct Google calendars"
@@ -4324,5 +4423,706 @@ fn headless_snapshot_supports_hidpi_scale_factors() {
     helper.render_to_png_scaled(&p2, 376, 456, 2).unwrap();
     assert_eq!(read_ihdr(&p2), (752, 912));
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multi_account_card_ids_never_collide_with_calendar_source_ids() {
+    use crate::accounts_ui::parse_account_card_id;
+    use lightcal::secure_store::RefreshProvider;
+
+    assert_eq!(
+        parse_account_card_id("account:outlook:a1b2c3d4"),
+        Some((RefreshProvider::Microsoft, "a1b2c3d4"))
+    );
+    assert_eq!(
+        parse_account_card_id("account:google:legacy"),
+        Some((RefreshProvider::Google, "legacy"))
+    );
+    for source_id in [
+        "google:a1b2c3d4:primary",
+        "graph:legacy:AAMk",
+        "ics:feed-1",
+        "windows",
+        "local",
+        "outlook",
+        "google",
+        "account:google:",
+        "account:google:a:b",
+    ] {
+        assert_eq!(parse_account_card_id(source_id), None, "{source_id}");
+    }
+}
+
+#[test]
+fn multi_account_collapse_defaults_and_expired_strip_visibility() {
+    let platform = HeadlessPlatform::new();
+    let _ = slint::platform::set_platform(Box::new(platform));
+    let ui = AppWindow::new().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-multi-collapse-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    let mut ctrl = controller(&dir);
+    let make = |provider: lightcal::secure_store::RefreshProvider, key: &str, label: &str| {
+        crate::accounts_ui::AccountEntry {
+            provider,
+            key: key.to_string(),
+            account_id: Some(format!("{key}-id")),
+            label: Some(label.to_string()),
+            state: lightcal::calendars::account::AccountState::Connected {
+                label: Some(label.to_string()),
+            },
+            error: String::new(),
+            skipped: 0,
+            client_id: None,
+            client_secret: None,
+            inline_notice: None,
+            prune_missing_once: false,
+        }
+    };
+    let src = |id: &str, name: &str| calendar_core::CalendarSource {
+        id: id.into(),
+        name: name.into(),
+        account_label: "alex@example.com".into(),
+        color_hex: "#3B82C4".into(),
+    };
+
+    // 2 accounts -> expanded by default.
+    ctrl.accounts = vec![
+        make(
+            lightcal::secure_store::RefreshProvider::Google,
+            "1111aaaa",
+            "a@work.com",
+        ),
+        make(
+            lightcal::secure_store::RefreshProvider::Google,
+            "2222bbbb",
+            "b@gmail.com",
+        ),
+    ];
+    ctrl.provider.sources = vec![
+        src("google:1111aaaa:work", "Work"),
+        src("google:2222bbbb:home", "Home"),
+    ];
+    ctrl.sync_to_ui(&ui);
+    let cards = ui.get_account_cards();
+    assert_eq!(cards.row_count(), 2);
+    assert!(!cards.row_data(0).unwrap().collapsed);
+    assert!(!cards.row_data(1).unwrap().collapsed);
+
+    // 3 accounts -> collapsed by default, and expired notice stays visible!
+    ctrl.accounts.push(make(
+        lightcal::secure_store::RefreshProvider::Microsoft,
+        "3333cccc",
+        "c@org.com",
+    ));
+    ctrl.accounts[0].state = lightcal::calendars::account::AccountState::NeedsSignIn;
+    ctrl.provider.sources.push(src("graph:3333cccc:cal", "Org"));
+    ctrl.sync_to_ui(&ui);
+    let cards = ui.get_account_cards();
+    assert_eq!(cards.row_count(), 3);
+    for i in 0..3 {
+        assert!(cards.row_data(i).unwrap().collapsed);
+    }
+    let expired_card = (0..cards.row_count())
+        .filter_map(|i| cards.row_data(i))
+        .find(|c| c.id == "account:google:1111aaaa")
+        .unwrap();
+    assert!(expired_card.collapsed);
+    assert_eq!(expired_card.notice_kind, 2);
+    assert!(!expired_card.action_label.is_empty());
+
+    // Manual override expands just that card.
+    ctrl.card_expanded
+        .insert("account:google:2222bbbb".into(), true);
+    ctrl.sync_to_ui(&ui);
+    let cards = ui.get_account_cards();
+    let expanded = (0..cards.row_count())
+        .filter_map(|i| cards.row_data(i))
+        .find(|c| c.id == "account:google:2222bbbb")
+        .unwrap();
+    assert!(!expanded.collapsed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn storage_recovery_card_escalates_on_second_decrypt_failure_only() {
+    let issue = lightcal::calendars::StorageIssue::DecryptFailed {
+        legacy: false,
+        message: "dpapi failed".into(),
+    };
+    let first = crate::accounts_ui::build_storage_card(
+        LocaleCode::En,
+        false,
+        Some(&issue),
+        1,
+        &crate::accounts_ui::StorageStartOver::Idle,
+    );
+    assert!(first.visible);
+    assert!(first.can_try_now);
+    assert!(!first.can_start_over);
+
+    let second = crate::accounts_ui::build_storage_card(
+        LocaleCode::En,
+        false,
+        Some(&issue),
+        2,
+        &crate::accounts_ui::StorageStartOver::Idle,
+    );
+    assert!(second.visible);
+    assert!(second.can_try_now);
+    assert!(second.can_start_over);
+
+    let corrupt = lightcal::calendars::StorageIssue::Corrupted {
+        legacy: false,
+        message: "bad json".into(),
+    };
+    let corrupt_card = crate::accounts_ui::build_storage_card(
+        LocaleCode::En,
+        false,
+        Some(&corrupt),
+        0,
+        &crate::accounts_ui::StorageStartOver::Idle,
+    );
+    assert!(corrupt_card.visible);
+    assert!(corrupt_card.can_start_over);
+}
+
+#[test]
+fn provider_line_shows_account_address_when_multiple_accounts_share_provider() {
+    let platform = HeadlessPlatform::new();
+    let _ = slint::platform::set_platform(Box::new(platform));
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-provider-line-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    let mut ctrl = controller(&dir);
+    let today = ctrl.cal_state.today;
+    let ui = AppWindow::new().unwrap();
+    ctrl.provider.sources = vec![
+        calendar_core::CalendarSource {
+            id: "google:1111aaaa:work".into(),
+            name: "Work".into(),
+            account_label: "alex@work.com".into(),
+            color_hex: "#3B82C4".into(),
+        },
+        calendar_core::CalendarSource {
+            id: "google:2222bbbb:work".into(),
+            name: "Work".into(),
+            account_label: "alex@gmail.com".into(),
+            color_hex: "#D9822B".into(),
+        },
+    ];
+    ctrl.provider.occurrences = vec![calendar_core::CalendarOccurrence {
+        source_id: "google:1111aaaa:work".into(),
+        event_id: "evt-1".into(),
+        color_hex: "#3B82C4".into(),
+        start_date: today,
+        end_date_exclusive: today.add_days(1),
+        is_all_day: false,
+        title: "Design sync".into(),
+        time_label: "10:00".into(),
+        ..Default::default()
+    }];
+    ctrl.prefs
+        .selected_calendar_ids
+        .insert("google:1111aaaa:work".into());
+    let mk_google = |key: &str, email: &str| crate::accounts_ui::AccountEntry {
+        provider: lightcal::secure_store::RefreshProvider::Google,
+        key: key.into(),
+        account_id: Some(email.into()),
+        label: Some(email.into()),
+        state: lightcal::calendars::account::AccountState::Connected {
+            label: Some(email.into()),
+        },
+        error: String::new(),
+        skipped: 0,
+        client_id: None,
+        client_secret: None,
+        inline_notice: None,
+        prune_missing_once: false,
+    };
+
+    // Single Google account keeps "Work · Google Calendar".
+    ctrl.accounts = vec![mk_google("1111aaaa", "alex@work.com")];
+    ctrl.sync_to_ui(&ui);
+    assert_eq!(
+        ui.get_agenda_events().row_data(0).unwrap().provider_line,
+        "Work · Google Calendar"
+    );
+
+    // Two Google accounts show the account email for disambiguation.
+    ctrl.accounts.push(mk_google("2222bbbb", "alex@gmail.com"));
+    ctrl.sync_to_ui(&ui);
+    assert_eq!(
+        ui.get_agenda_events().row_data(0).unwrap().provider_line,
+        "Work · alex@work.com"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn google_and_microsoft_identity_extractors_handle_missing_defaults() {
+    let g_ok = vec![serde_json::json!({"id": "alex@example.com", "primary": true})];
+    let g_id = lightcal::calendars::google::extract_identity(&g_ok).unwrap();
+    assert_eq!(g_id.account_id, "alex@example.com");
+    assert_eq!(g_id.label.as_deref(), Some("alex@example.com"));
+
+    let g_no_email = vec![serde_json::json!({"id": "opaque-id", "primary": true})];
+    let g_id2 = lightcal::calendars::google::extract_identity(&g_no_email).unwrap();
+    assert_eq!(g_id2.account_id, "opaque-id");
+    assert!(g_id2.label.is_none());
+
+    assert_eq!(
+        lightcal::calendars::google::extract_identity(&[]),
+        Err(lightcal::calendars::account::IdentityError::NoCalendarToRead)
+    );
+
+    let ms_ok = vec![serde_json::json!({
+        "id": "AAMkGraphDefault",
+        "isDefaultCalendar": true,
+        "owner": { "address": "alex@contoso.com" }
+    })];
+    let ms_id = lightcal::calendars::microsoft::extract_identity(&ms_ok).unwrap();
+    assert_eq!(ms_id.account_id, "AAMkGraphDefault");
+    assert_eq!(ms_id.label.as_deref(), Some("alex@contoso.com"));
+
+    let ms_missing = vec![serde_json::json!({"id": "other", "isDefaultCalendar": false})];
+    assert_eq!(
+        lightcal::calendars::microsoft::extract_identity(&ms_missing),
+        Err(lightcal::calendars::account::IdentityError::NoCalendarToRead)
+    );
+}
+
+#[test]
+fn keep_on_legacy_card_prunes_missing_calendars_once_only() {
+    let platform = HeadlessPlatform::new();
+    let _ = slint::platform::set_platform(Box::new(platform));
+    let ui = AppWindow::new().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lightcal-legacy-prune-{}",
+        lightcal::calendars::random_key().unwrap()
+    ));
+    let mut ctrl = controller(&dir);
+    ctrl.prefs
+        .selected_calendar_ids
+        .insert("google:legacy:kept".into());
+    ctrl.prefs
+        .selected_calendar_ids
+        .insert("google:legacy:old-removed".into());
+    ctrl.prefs
+        .selected_calendar_ids
+        .insert("google:2222bbbb:other".into());
+    ctrl.accounts = vec![crate::accounts_ui::AccountEntry {
+        provider: lightcal::secure_store::RefreshProvider::Google,
+        key: "legacy".into(),
+        account_id: Some("alex@gmail.com".into()),
+        label: Some("alex@gmail.com".into()),
+        state: lightcal::calendars::account::AccountState::Connected {
+            label: Some("alex@gmail.com".into()),
+        },
+        error: String::new(),
+        skipped: 0,
+        client_id: None,
+        client_secret: None,
+        inline_notice: None,
+        prune_missing_once: true,
+    }];
+    let ctrl = Rc::new(RefCell::new(ctrl));
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = Some(Rc::downgrade(&ctrl)));
+
+    // First load prunes "google:legacy:old-removed" only.
+    apply_loaded_provider(
+        lightcal::calendars::CalendarLoad {
+            snapshot: ProviderSnapshot {
+                status: lightcal::platform::ProviderStatus::Available,
+                sources: vec![calendar_core::CalendarSource {
+                    id: "google:legacy:kept".into(),
+                    name: "Kept".into(),
+                    account_label: "alex@gmail.com".into(),
+                    color_hex: "#3B82C4".into(),
+                }],
+                occurrences: Vec::new(),
+            },
+            accounts: vec![lightcal::calendars::account::LoadedAccount {
+                provider: lightcal::secure_store::RefreshProvider::Google,
+                key: "legacy".into(),
+                account_id: Some("alex@gmail.com".into()),
+                label: Some("alex@gmail.com".into()),
+                state: lightcal::calendars::account::AccountState::Connected {
+                    label: Some("alex@gmail.com".into()),
+                },
+                error: String::new(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+            }],
+            ics_feed_errors: Default::default(),
+            storage_issue: None,
+        },
+        ui.as_weak(),
+    );
+    {
+        let c = ctrl.borrow();
+        assert!(c.prefs.selected_calendar_ids.contains("google:legacy:kept"));
+        assert!(!c
+            .prefs
+            .selected_calendar_ids
+            .contains("google:legacy:old-removed"));
+        assert!(c
+            .prefs
+            .selected_calendar_ids
+            .contains("google:2222bbbb:other"));
+        assert!(!c.accounts[0].prune_missing_once);
+    }
+
+    // Second load with "google:legacy:kept" briefly absent must NOT prune it.
+    apply_loaded_provider(
+        lightcal::calendars::CalendarLoad {
+            snapshot: ProviderSnapshot {
+                status: lightcal::platform::ProviderStatus::NoCalendars,
+                sources: Vec::new(),
+                occurrences: Vec::new(),
+            },
+            accounts: vec![lightcal::calendars::account::LoadedAccount {
+                provider: lightcal::secure_store::RefreshProvider::Google,
+                key: "legacy".into(),
+                account_id: Some("alex@gmail.com".into()),
+                label: Some("alex@gmail.com".into()),
+                state: lightcal::calendars::account::AccountState::Connected {
+                    label: Some("alex@gmail.com".into()),
+                },
+                error: String::new(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+            }],
+            ics_feed_errors: Default::default(),
+            storage_issue: None,
+        },
+        ui.as_weak(),
+    );
+    assert!(ctrl
+        .borrow()
+        .prefs
+        .selected_calendar_ids
+        .contains("google:legacy:kept"));
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn start_over_failed_shows_try_now_and_escalates_on_second_decrypt_failure() {
+    use crate::accounts_ui::{build_storage_card, StorageStartOver};
+    use lightcal::calendars::StorageIssue;
+    let corrupt = StorageIssue::Corrupted {
+        legacy: false,
+        message: "bad json".into(),
+    };
+    let step1_decrypt = StorageIssue::DecryptFailed {
+        legacy: true,
+        message: "dpapi locked".into(),
+    };
+
+    let first = build_storage_card(
+        LocaleCode::En,
+        false,
+        Some(&corrupt),
+        1,
+        &StorageStartOver::Failed(step1_decrypt.clone()),
+    );
+    assert!(first.visible);
+    assert!(first.can_try_now);
+    assert!(!first.can_start_over);
+    assert_eq!(first.severity, 1);
+
+    let second = build_storage_card(
+        LocaleCode::En,
+        false,
+        Some(&corrupt),
+        2,
+        &StorageStartOver::Failed(step1_decrypt),
+    );
+    assert!(second.visible);
+    assert!(second.can_try_now);
+    assert!(second.can_start_over);
+    assert_eq!(second.severity, 2);
+
+    let read_err = build_storage_card(
+        LocaleCode::En,
+        false,
+        Some(&corrupt),
+        0,
+        &StorageStartOver::Failed(StorageIssue::ReadFailed {
+            legacy: true,
+            message: "locked".into(),
+        }),
+    );
+    assert!(read_err.visible);
+    assert!(read_err.can_try_now);
+    assert!(!read_err.can_start_over);
+}
+
+#[test]
+fn sync_settings_view_shows_checking_even_with_accounts_before_check() {
+    let (ui, _, ctrl, dir) = settings_window(1, "checking-visible");
+    {
+        let mut c = ctrl.borrow_mut();
+        let previous = crate::accounts_ui::AccountEntry {
+            provider: lightcal::secure_store::RefreshProvider::Google,
+            key: "legacy".into(),
+            account_id: Some("alex@example.com".into()),
+            label: Some("alex@example.com".into()),
+            state: lightcal::calendars::account::AccountState::Unavailable {
+                saved_credentials: true,
+            },
+            error: String::new(),
+            skipped: 0,
+            client_id: None,
+            client_secret: None,
+            inline_notice: None,
+            prune_missing_once: false,
+        };
+        let mut checking = previous.clone();
+        checking.state = lightcal::calendars::account::AccountState::Checking;
+        c.accounts_before_check = Some(vec![previous]);
+        c.accounts = vec![checking];
+        c.sync_to_ui(&ui);
+    }
+    let cards: Vec<_> = ui.get_account_cards().iter().collect();
+    let card = cards
+        .iter()
+        .find(|card| card.id == "account:google:legacy")
+        .expect("google card");
+    let checking_text = lightcal::i18n::settings_text(LocaleCode::En).checking_account;
+    assert!(
+        card.detail.contains(checking_text),
+        "expected checking text in detail, got {:?}",
+        card.detail
+    );
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn add_account_identity_failure_translates_and_exposes_retry() {
+    use lightcal::i18n::{calendar_failure_text, CalendarFailure};
+    let (ui, _, ctrl, dir) = settings_window(1, "identity-retry");
+    for kind in [
+        CalendarFailure::CalendarRequestFailed,
+        CalendarFailure::NoCalendarToRead,
+    ] {
+        {
+            let mut c = ctrl.borrow_mut();
+            c.connection_message = kind.into();
+            c.connection_retryable = true;
+            c.prefs.set_locale(LocaleCode::Ru);
+            c.sync_to_ui(&ui);
+        }
+        assert!(ui.get_connection_retryable());
+        assert_eq!(
+            ui.get_connection_message(),
+            calendar_failure_text(LocaleCode::Ru, kind)
+        );
+        {
+            let mut c = ctrl.borrow_mut();
+            c.prefs.set_locale(LocaleCode::De);
+            c.sync_to_ui(&ui);
+        }
+        assert_eq!(
+            ui.get_connection_message(),
+            calendar_failure_text(LocaleCode::De, kind)
+        );
+    }
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn provider_unavailable_never_bleeds_onto_healthy_sibling_card() {
+    let (ui, _, ctrl, dir) = settings_window(1, "no-cross-card-bleed");
+    {
+        let mut c = ctrl.borrow_mut();
+        c.accounts = vec![
+            crate::accounts_ui::AccountEntry {
+                provider: lightcal::secure_store::RefreshProvider::Microsoft,
+                key: "1111aaaa".into(),
+                account_id: Some("ok@company.com".into()),
+                label: Some("ok@company.com".into()),
+                state: lightcal::calendars::account::AccountState::Connected {
+                    label: Some("ok@company.com".into()),
+                },
+                error: String::new(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+                inline_notice: None,
+                prune_missing_once: false,
+            },
+            crate::accounts_ui::AccountEntry {
+                provider: lightcal::secure_store::RefreshProvider::Google,
+                key: "2222bbbb".into(),
+                account_id: Some("broken@gmail.com".into()),
+                label: Some("broken@gmail.com".into()),
+                state: lightcal::calendars::account::AccountState::Unavailable {
+                    saved_credentials: true,
+                },
+                error: "HTTPS request failed or timed out".into(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+                inline_notice: None,
+                prune_missing_once: false,
+            },
+        ];
+        c.provider.status = lightcal::platform::ProviderStatus::ProviderUnavailable(
+            "HTTPS request failed or timed out".into(),
+        );
+        c.sync_to_ui(&ui);
+    }
+    let cards: Vec<_> = ui.get_account_cards().iter().collect();
+    let healthy = cards
+        .iter()
+        .find(|card| card.id == "account:outlook:1111aaaa")
+        .expect("healthy card");
+    let broken = cards
+        .iter()
+        .find(|card| card.id == "account:google:2222bbbb")
+        .expect("broken card");
+    assert_eq!(healthy.notice_kind, 0);
+    assert!(healthy.notice.is_empty());
+    assert_eq!(broken.notice_kind, 1);
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn total_account_cards_counts_windows_sources_without_flag() {
+    let (ui, _, ctrl, dir) = settings_window(1, "total-cards-consistency");
+    {
+        let mut c = ctrl.borrow_mut();
+        c.prefs.windows_calendars_enabled = false;
+        c.calendars_access_denied = false;
+        c.accounts = vec![
+            crate::accounts_ui::AccountEntry {
+                provider: lightcal::secure_store::RefreshProvider::Microsoft,
+                key: "1111aaaa".into(),
+                account_id: Some("a@company.com".into()),
+                label: Some("a@company.com".into()),
+                state: lightcal::calendars::account::AccountState::Connected {
+                    label: Some("a@company.com".into()),
+                },
+                error: String::new(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+                inline_notice: None,
+                prune_missing_once: false,
+            },
+            crate::accounts_ui::AccountEntry {
+                provider: lightcal::secure_store::RefreshProvider::Google,
+                key: "2222bbbb".into(),
+                account_id: Some("b@gmail.com".into()),
+                label: Some("b@gmail.com".into()),
+                state: lightcal::calendars::account::AccountState::Connected {
+                    label: Some("b@gmail.com".into()),
+                },
+                error: String::new(),
+                skipped: 0,
+                client_id: None,
+                client_secret: None,
+                inline_notice: None,
+                prune_missing_once: false,
+            },
+        ];
+        c.provider.sources = vec![
+            calendar_core::CalendarSource {
+                id: lightcal::local_events::SOURCE_ID.into(),
+                name: "On this PC".into(),
+                account_label: "Local".into(),
+                color_hex: "#008573".into(),
+            },
+            calendar_core::CalendarSource {
+                id: "win-work".into(),
+                name: "Work".into(),
+                account_label: "Windows".into(),
+                color_hex: "#0B6A9E".into(),
+            },
+        ];
+        c.sync_to_ui(&ui);
+        assert_eq!(c.total_account_cards(), 3);
+    }
+    let cards: Vec<_> = ui.get_account_cards().iter().collect();
+    assert_eq!(cards.len(), 3);
+    // With 3 total cards, all default to collapsed when collapsible.
+    let win_card = cards.iter().find(|c| c.id == "windows").unwrap();
+    assert!(win_card.collapsed);
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn storage_card_names_legacy_file_on_migration_read_failure_and_clears_sub_when_done() {
+    use crate::accounts_ui::{build_storage_card, StorageStartOver};
+    use lightcal::calendars::StorageIssue;
+    let text = lightcal::i18n::multi_account_text(LocaleCode::En);
+
+    let pending = build_storage_card(
+        LocaleCode::En,
+        false,
+        Some(&StorageIssue::ReadFailed {
+            legacy: true,
+            message: "locked".into(),
+        }),
+        0,
+        &StorageStartOver::Idle,
+    );
+    assert!(pending.sub.contains("credentials.dpapi"));
+    assert_eq!(pending.head, text.storage_pending_head);
+    assert!(pending.can_try_now);
+
+    let done = build_storage_card(
+        LocaleCode::En,
+        false,
+        None,
+        0,
+        &StorageStartOver::Done(vec!["accounts-unreadable-1.dpapi".into()]),
+    );
+    assert!(done.sub.is_empty());
+    assert!(done.can_ok);
+}
+
+#[test]
+fn account_card_menu_stays_mounted_while_provider_loading() {
+    let (ui, _, ctrl, dir) = settings_window(1, "menu-stable-during-load");
+    {
+        let mut c = ctrl.borrow_mut();
+        c.provider_loading = true;
+        c.accounts = vec![crate::accounts_ui::AccountEntry {
+            provider: lightcal::secure_store::RefreshProvider::Google,
+            key: "1111aaaa".into(),
+            account_id: Some("a@gmail.com".into()),
+            label: Some("a@gmail.com".into()),
+            state: lightcal::calendars::account::AccountState::Connected {
+                label: Some("a@gmail.com".into()),
+            },
+            error: String::new(),
+            skipped: 0,
+            client_id: None,
+            client_secret: None,
+            inline_notice: None,
+            prune_missing_once: false,
+        }];
+        c.sync_to_ui(&ui);
+    }
+    let cards: Vec<_> = ui.get_account_cards().iter().collect();
+    let card = cards
+        .iter()
+        .find(|card| card.id == "account:google:1111aaaa")
+        .expect("google card");
+    assert!(card.can_reconnect);
+    assert!(card.can_disconnect);
+    ACTIVE_CONTROLLER.with(|active| *active.borrow_mut() = None);
     let _ = std::fs::remove_dir_all(&dir);
 }

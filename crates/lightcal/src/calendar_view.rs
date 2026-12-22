@@ -230,10 +230,37 @@ impl AppController {
         let name = source
             .map(|source| source.name.as_str())
             .unwrap_or(strings.agenda_calendar_fallback);
-        let provider = if event.source_id.starts_with("google:") {
-            "Google Calendar"
+        let provider_for_source = if event.source_id.starts_with("google:") {
+            Some(lightcal::secure_store::RefreshProvider::Google)
         } else if event.source_id.starts_with("graph:") {
-            "Outlook"
+            Some(lightcal::secure_store::RefreshProvider::Microsoft)
+        } else {
+            None
+        };
+        let provider = if let Some(kind) = provider_for_source {
+            let count = self
+                .accounts
+                .iter()
+                .filter(|acc| acc.provider == kind)
+                .count();
+            let account_label = source
+                .map(|source| source.account_label.as_str())
+                .filter(|label| !label.is_empty());
+            if count >= 2 {
+                if let Some(label) = account_label {
+                    label
+                } else {
+                    match kind {
+                        lightcal::secure_store::RefreshProvider::Google => "Google Calendar",
+                        lightcal::secure_store::RefreshProvider::Microsoft => "Outlook",
+                    }
+                }
+            } else {
+                match kind {
+                    lightcal::secure_store::RefreshProvider::Google => "Google Calendar",
+                    lightcal::secure_store::RefreshProvider::Microsoft => "Outlook",
+                }
+            }
         } else if event.source_id.starts_with("ics:") {
             "ICS"
         } else {

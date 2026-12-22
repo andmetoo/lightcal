@@ -4,9 +4,13 @@
 use crate::preferences::LocaleCode;
 use calendar_core::{LocalDate, Weekday, YearMonth};
 mod failures;
+mod multi_account;
 pub use failures::{
     calendar_failure_text, mac_calendars_title, startup_failure_text, CalendarError,
     CalendarFailure,
+};
+pub use multi_account::{
+    format_checked_count, format_legacy_confirm, multi_account_text, MultiAccountText,
 };
 
 /// Complete connection/update control labels.
