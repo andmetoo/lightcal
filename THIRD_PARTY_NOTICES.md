@@ -7,10 +7,10 @@ This distribution incorporates the following open-source Rust crates:
 | Crate | Version | License (SPDX) | Upstream Repository |
 | --- | --- | --- | --- |
 | `slint` / `slint-build` | `1.18.1` | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | https://github.com/slint-ui/slint |
-| `chrono` | `0.4.45` | `MIT OR Apache-2.0` | https://github.com/chronotope/chrono |
-| `serde` | `1.0.229` | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
-| `serde_json` | `1.0.154` | `MIT OR Apache-2.0` | https://github.com/serde-rs/json |
-| `tray-icon` | `0.27.0` | `MIT OR Apache-2.0` | https://github.com/tauri-apps/tray-icon |
+| `chrono` | `0.4.46` | `MIT OR Apache-2.0` | https://github.com/chronotope/chrono |
+| `serde` | `1.0.230` | `MIT OR Apache-2.0` | https://github.com/serde-rs/serde |
+| `serde_json` | `1.0.157` | `MIT OR Apache-2.0` | https://github.com/serde-rs/json |
+| `tray-icon` | `0.28.0` | `MIT OR Apache-2.0` | https://github.com/tauri-apps/tray-icon |
 | `muda` | `0.22.2` | `Apache-2.0 OR MIT` | https://github.com/tauri-apps/muda |
 | `windows` | `0.61.3` | `MIT OR Apache-2.0` | https://github.com/microsoft/windows-rs |
 | `windows-sys` | `0.61.2` | `MIT OR Apache-2.0` | https://github.com/microsoft/windows-rs |
@@ -20,12 +20,12 @@ This distribution incorporates the following open-source Rust crates:
 | `ical` | `0.11.0` | `Apache-2.0` (upstream LICENSE file) | https://github.com/Peltoche/ical-rs |
 | `rrule` | `0.14.0` | `MIT OR Apache-2.0` | https://github.com/fmeringdal/rust-rrule |
 | `chrono-tz` | `0.10.4` | `MIT OR Apache-2.0` | https://github.com/chronotope/chrono-tz |
-| `ureq` | `3.5.2` | `MIT OR Apache-2.0` | https://github.com/algesten/ureq |
+| `ureq` | `3.6.0` | `MIT OR Apache-2.0` | https://github.com/algesten/ureq |
 | `native-tls` | `0.2.18` | `MIT OR Apache-2.0` | https://github.com/rust-native-tls/rust-native-tls |
-| `sha2` | `0.11.1` | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
-| `socket2` | `0.6.5` | `MIT OR Apache-2.0` | https://github.com/rust-lang/socket2 |
+| `sha2` | `0.11.3` | `MIT OR Apache-2.0` | https://github.com/RustCrypto/hashes |
+| `socket2` | `0.6.7` | `MIT OR Apache-2.0` | https://github.com/rust-lang/socket2 |
 | `base64` | `0.23.1` | `MIT OR Apache-2.0` | https://github.com/marshallpierce/rust-base64 |
-| `getrandom` | `0.4.3` | `MIT OR Apache-2.0` | https://github.com/rust-random/getrandom |
+| `getrandom` | `0.4.4` | `MIT OR Apache-2.0` | https://github.com/rust-random/getrandom |
 | `url` | `2.5.9` | `MIT OR Apache-2.0` | https://github.com/servo/rust-url |
 
 ## Design & Typography References
