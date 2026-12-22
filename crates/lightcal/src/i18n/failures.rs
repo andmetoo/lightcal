@@ -26,6 +26,8 @@ pub enum CalendarFailure {
     Unavailable,
     Permission,
     AccountLimit,
+    CalendarRequestFailed,
+    NoCalendarToRead,
 }
 
 #[derive(Clone, Default)]
@@ -128,7 +130,13 @@ pub fn startup_failure_text(locale: LocaleCode, macos: bool) -> &'static str {
 
 pub fn calendar_failure_text(locale: LocaleCode, kind: CalendarFailure) -> &'static str {
     use CalendarFailure::*;
+    match kind {
+        CalendarRequestFailed => return super::multi_account_text(locale).calendar_request_failed,
+        NoCalendarToRead => return super::multi_account_text(locale).no_calendar_to_read,
+        _ => {}
+    }
     let texts:[&str;10]=match kind {
+        CalendarRequestFailed | NoCalendarToRead => unreachable!(),
         OutlookNotConfigured => [
             "Outlook sign-in isn’t available in this copy of Lightcal.",
             "Вход в Outlook недоступен в этой версии Lightcal.",
@@ -455,6 +463,8 @@ mod tests {
                 Unavailable,
                 Permission,
                 AccountLimit,
+                CalendarRequestFailed,
+                NoCalendarToRead,
             ] {
                 let message = calendar_failure_text(locale, kind);
                 assert!(!message.is_empty());

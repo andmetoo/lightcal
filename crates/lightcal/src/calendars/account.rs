@@ -1,8 +1,46 @@
 //! Account state is independent of calendar availability and UI widgets.
 use crate::preferences::LocaleCode;
+use crate::secure_store::RefreshProvider;
+
+/// Returned by OAuth token exchange on desktop PKCE sign-in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthTokens {
+    pub access_token: String,
+    pub refresh_token: String,
+}
+
+/// Account identity read from existing calendar metadata with no extra OAuth scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountIdentity {
+    /// Primary calendar ID for Google, default calendar ID for Microsoft.
+    pub account_id: String,
+    /// Display address (Google primary ID if it contains `@`, Microsoft `owner.address`).
+    pub label: Option<String>,
+}
+
+/// Distinct failure causes when fetching account identity after OAuth sign-in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdentityError {
+    CalendarRequestFailed(String),
+    NoCalendarToRead,
+}
+
+/// One loaded OAuth account returned by `calendars::query`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedAccount {
+    pub provider: RefreshProvider,
+    pub key: String,
+    pub account_id: Option<String>,
+    pub label: Option<String>,
+    pub state: AccountState,
+    pub error: String,
+    pub skipped: usize,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MicrosoftAccountState {
+pub enum AccountState {
     Checking,
     Disconnected,
     Connecting,
@@ -11,7 +49,10 @@ pub enum MicrosoftAccountState {
     Unavailable { saved_credentials: bool },
 }
 
-impl MicrosoftAccountState {
+/// Backwards-compatible alias used in tests and older call sites.
+pub type MicrosoftAccountState = AccountState;
+
+impl AccountState {
     pub fn can_disconnect(&self) -> bool {
         matches!(
             self,

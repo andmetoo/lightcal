@@ -517,6 +517,53 @@ impl Deviations {
     }
 }
 
+/// Returns true when a `google:` or `graph:` calendar ID already carries an account key
+/// (`legacy:` or 8 lowercase hex characters followed by `:`).
+pub fn is_account_scoped_calendar_id(id: &str) -> bool {
+    let rest = id
+        .strip_prefix("google:")
+        .or_else(|| id.strip_prefix("graph:"));
+    let Some(rest) = rest else {
+        return true;
+    };
+    if rest.starts_with("legacy:") {
+        return true;
+    }
+    let bytes = rest.as_bytes();
+    bytes.len() > 9
+        && bytes[8] == b':'
+        && bytes[..8]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+}
+
+/// Rewrites legacy `google:{calendarId}` and `graph:{calendarId}` IDs to the `legacy`
+/// account key (ADR 0018). Already-scoped IDs and other providers are returned unchanged.
+pub fn migrate_selected_calendar_id(id: &str) -> String {
+    if is_account_scoped_calendar_id(id) {
+        return id.to_string();
+    }
+    if let Some(rest) = id.strip_prefix("google:") {
+        format!("google:legacy:{rest}")
+    } else if let Some(rest) = id.strip_prefix("graph:") {
+        format!("graph:legacy:{rest}")
+    } else {
+        id.to_string()
+    }
+}
+
+/// Applies [`migrate_selected_calendar_id`] in place across a selection set.
+pub fn migrate_selected_calendar_ids(ids: &mut BTreeSet<String>) {
+    if ids.iter().all(|id| is_account_scoped_calendar_id(id)) {
+        return;
+    }
+    let migrated: BTreeSet<String> = ids
+        .iter()
+        .map(|id| migrate_selected_calendar_id(id))
+        .collect();
+    *ids = migrated;
+}
+
 /// True when `raw` differs from `canonical` only by normalization that loses nothing.
 fn is_benign_normalization(
     key: &str,
@@ -530,9 +577,15 @@ fn is_benign_normalization(
         "date_size" => raw.as_str().is_some_and(DateSize::recognises),
         "selected_calendar_ids" => match (raw.as_array(), canonical.as_array()) {
             (Some(raw), Some(canonical)) => {
-                let raw: BTreeSet<_> = raw.iter().map(|item| item.as_str()).collect();
-                let canonical: BTreeSet<_> = canonical.iter().map(|item| item.as_str()).collect();
-                !raw.contains(&None) && raw == canonical
+                let raw_migrated: BTreeSet<String> = raw
+                    .iter()
+                    .filter_map(|item| item.as_str().map(migrate_selected_calendar_id))
+                    .collect();
+                let canonical_set: BTreeSet<String> = canonical
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect();
+                raw.iter().all(|item| item.is_string()) && raw_migrated == canonical_set
             }
             _ => false,
         },
@@ -875,6 +928,7 @@ impl PreferencesStore {
                 if missing_decoration && prefs.show_koi {
                     prefs.decoration = CalendarDecoration::Koi;
                 }
+                migrate_selected_calendar_ids(&mut prefs.selected_calendar_ids);
                 let fell_back = value
                     .as_ref()
                     .is_some_and(|val| deviations(val, &prefs).fallback_values);
@@ -905,6 +959,7 @@ impl PreferencesStore {
                 if missing_decoration && prefs.show_koi {
                     prefs.decoration = CalendarDecoration::Koi;
                 }
+                migrate_selected_calendar_ids(&mut prefs.selected_calendar_ids);
                 prefs.show_koi = prefs.decoration == CalendarDecoration::Koi;
                 prefs.language = LocaleCode::from_code_or_default(&prefs.language)
                     .as_str()
@@ -951,7 +1006,8 @@ impl PreferencesStore {
                     serde_json::from_str::<serde_json::Value>(&existing_raw)
                         .ok()
                         .zip(serde_json::from_str::<Preferences>(&existing_raw).ok())
-                        .is_some_and(|(value, existing)| {
+                        .is_some_and(|(value, mut existing)| {
+                            migrate_selected_calendar_ids(&mut existing.selected_calendar_ids);
                             existing.schema_version <= CURRENT_SCHEMA_VERSION
                                 && has_schema_version(&value)
                                 && !deviations(&value, &existing).any()
@@ -1016,6 +1072,53 @@ mod tests {
         let saved = serde_json::to_value(prefs).unwrap();
         assert_eq!(saved["mac_show_month"], true);
         assert!(saved.get("mac_show_year").is_none());
+    }
+
+    #[test]
+    fn legacy_calendar_ids_migrate_cleanly_without_warnings_or_preserved_copies() {
+        let dir = unique_temp_dir("legacy-cal-ids");
+        let store = PreferencesStore::new(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = r#"{
+            "schema_version": 1,
+            "selected_calendar_ids": [
+                "google:primary",
+                "google:alex@example.com",
+                "google:a1b2c3d4:shared@group.v.calendar.google.com",
+                "google:legacy:already",
+                "graph:AAMkAGI2",
+                "graph:deadbeef:AAMkOther",
+                "ics:feed-1",
+                "local"
+            ]
+        }"#;
+        std::fs::write(store.file_path(), raw).unwrap();
+
+        let loaded = store.load();
+        assert!(
+            loaded.warning.is_none(),
+            "unexpected warning: {:?}",
+            loaded.warning
+        );
+        let ids = &loaded.preferences.selected_calendar_ids;
+        assert!(ids.contains("google:legacy:primary"));
+        assert!(ids.contains("google:legacy:alex@example.com"));
+        assert!(ids.contains("google:a1b2c3d4:shared@group.v.calendar.google.com"));
+        assert!(ids.contains("google:legacy:already"));
+        assert!(ids.contains("graph:legacy:AAMkAGI2"));
+        assert!(ids.contains("graph:deadbeef:AAMkOther"));
+        assert!(ids.contains("ics:feed-1"));
+        assert!(ids.contains("local"));
+
+        // Saving after migration must not preserve a spurious backup copy.
+        store.save(&loaded.preferences).unwrap();
+        assert!(store.preserved_files().is_empty());
+
+        // Downgrade round-trip: v1 save keeping new-format IDs does not double-prefix.
+        let reloaded = store.load();
+        assert!(reloaded.warning.is_none());
+        assert_eq!(reloaded.preferences.selected_calendar_ids, *ids);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     use super::*;

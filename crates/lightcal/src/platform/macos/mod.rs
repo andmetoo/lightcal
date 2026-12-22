@@ -31,6 +31,8 @@ pub const EVENT_DOCK_REOPEN: i32 = 15;
 pub const EVENT_THEME_CHANGED: i32 = 16;
 
 unsafe extern "C" {
+    fn lc_credentials_read_slot(slot: *const c_char, output: *mut *mut c_char) -> i32;
+    fn lc_credentials_write_slot(slot: *const c_char, json: *const c_char, remove: bool) -> i32;
     fn lc_credentials_read(output: *mut *mut c_char) -> i32;
     fn lc_credentials_write(json: *const c_char, remove: bool) -> i32;
     fn lc_labels(json: *const c_char);
@@ -679,16 +681,149 @@ pub fn load(anchor: LocalDate, connected: bool) -> crate::calendars::CalendarLoa
     });
     crate::calendars::CalendarLoad {
         snapshot,
-        microsoft: crate::calendars::account::MicrosoftAccountState::Disconnected,
-        microsoft_error: String::new(),
-        google_connected: false,
-        google_needs_signin: false,
-        google_configuration: None,
-        google_label: None,
-        google_error: String::new(),
-        google_skipped: 0,
+        accounts: Vec::new(),
         ics_feed_errors: Default::default(),
+        storage_issue: None,
     }
+}
+
+const LEGACY_KEYCHAIN_SLOT: &CStr = c"default";
+const ACCOUNTS_KEYCHAIN_SLOT: &CStr = c"accounts-v2";
+
+fn read_keychain_slot(
+    slot: &CStr,
+    legacy: bool,
+) -> Result<Option<Vec<u8>>, crate::secure_store::StoreError> {
+    let mut pointer = std::ptr::null_mut();
+    let status = unsafe { lc_credentials_read_slot(slot.as_ptr(), &mut pointer) };
+    if status != 0 {
+        return Err(crate::secure_store::StoreError::DecryptFailed {
+            legacy,
+            message: format!(
+                "macOS Keychain could not unlock Lightcal credentials (error {status})"
+            ),
+        });
+    }
+    if pointer.is_null() {
+        return Ok(None);
+    }
+    let bytes = unsafe { CStr::from_ptr(pointer) }.to_bytes().to_vec();
+    unsafe { lc_free(pointer) };
+    Ok(Some(bytes))
+}
+
+fn write_keychain_slot(
+    slot: &CStr,
+    json: Option<&CStr>,
+    remove: bool,
+) -> Result<(), crate::secure_store::StoreError> {
+    let ptr = json.map_or(std::ptr::null(), CStr::as_ptr);
+    let status = unsafe { lc_credentials_write_slot(slot.as_ptr(), ptr, remove) };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(crate::secure_store::StoreError::WriteFailed(format!(
+            "macOS Keychain could not save Lightcal credentials (error {status})"
+        )))
+    }
+}
+
+pub fn load_accounts_or_migrate(
+) -> Result<crate::secure_store::AccountsStoreData, crate::secure_store::StoreError> {
+    if let Some(bytes) = read_keychain_slot(ACCOUNTS_KEYCHAIN_SLOT, false)? {
+        return serde_json::from_slice(&bytes).map_err(|_| {
+            crate::secure_store::StoreError::Corrupted {
+                legacy: false,
+                message: "Stored Keychain accounts are invalid; start over to reconnect".into(),
+            }
+        });
+    }
+    // Never write an empty Keychain item on fresh install (avoids unnecessary Keychain prompts).
+    let Some(legacy_bytes) = read_keychain_slot(LEGACY_KEYCHAIN_SLOT, true)? else {
+        return Ok(Default::default());
+    };
+    let legacy: crate::secure_store::Credentials =
+        serde_json::from_slice(&legacy_bytes).map_err(|_| {
+            crate::secure_store::StoreError::Corrupted {
+                legacy: true,
+                message: "Stored Keychain credentials are invalid; reconnect the account".into(),
+            }
+        })?;
+    let migrated = crate::secure_store::AccountsStoreData::from_legacy(&legacy);
+    save_accounts(&migrated)?;
+    Ok(migrated)
+}
+
+pub fn save_accounts(
+    data: &crate::secure_store::AccountsStoreData,
+) -> Result<(), crate::secure_store::StoreError> {
+    // Always persist the `"accounts-v2"` slot even when empty so removing the last
+    // account (or migrating an empty/ICS-only legacy item) never causes `"default"`
+    // to be re-migrated on the next refresh.
+    let json = CString::new(serde_json::to_vec(data).map_err(|_| {
+        crate::secure_store::StoreError::WriteFailed("Could not encode accounts".into())
+    })?)
+    .map_err(|_| crate::secure_store::StoreError::WriteFailed("Invalid accounts".into()))?;
+    write_keychain_slot(ACCOUNTS_KEYCHAIN_SLOT, Some(&json), false)
+}
+
+pub fn clear_migrated_legacy_account(
+    provider: crate::secure_store::RefreshProvider,
+    migrated_sha256: &str,
+) -> Result<(), crate::secure_store::StoreError> {
+    let Some(legacy_bytes) = read_keychain_slot(LEGACY_KEYCHAIN_SLOT, true)? else {
+        return Ok(());
+    };
+    let mut legacy: crate::secure_store::Credentials = serde_json::from_slice(&legacy_bytes)
+        .map_err(|_| crate::secure_store::StoreError::Corrupted {
+            legacy: true,
+            message: "Stored Keychain credentials are invalid; reconnect the account".into(),
+        })?;
+    let matches = match provider {
+        crate::secure_store::RefreshProvider::Microsoft => legacy
+            .microsoft_refresh_token
+            .as_deref()
+            .is_some_and(|t| crate::secure_store::sha256_hex(t) == migrated_sha256),
+        crate::secure_store::RefreshProvider::Google => legacy
+            .google_refresh_token
+            .as_deref()
+            .is_some_and(|t| crate::secure_store::sha256_hex(t) == migrated_sha256),
+    };
+    if !matches {
+        return Ok(());
+    }
+    match provider {
+        crate::secure_store::RefreshProvider::Microsoft => {
+            legacy.microsoft_refresh_token = None;
+            legacy.microsoft_client_id = None;
+        }
+        crate::secure_store::RefreshProvider::Google => {
+            legacy.google_refresh_token = None;
+            legacy.google_client_id = None;
+            legacy.google_client_secret = None;
+        }
+    }
+    save_credentials(&legacy).map_err(crate::secure_store::StoreError::WriteFailed)
+}
+
+pub fn start_over_keychain(
+    allow_legacy_decrypt_rename: bool,
+) -> Result<crate::secure_store::StartOverOutcome, crate::secure_store::StoreError> {
+    match read_keychain_slot(LEGACY_KEYCHAIN_SLOT, true) {
+        Ok(None) => {}
+        Ok(Some(_)) => write_keychain_slot(LEGACY_KEYCHAIN_SLOT, None, true)?,
+        Err(crate::secure_store::StoreError::DecryptFailed { .. })
+            if !allow_legacy_decrypt_rename =>
+        {
+            return Err(crate::secure_store::StoreError::DecryptFailed {
+                legacy: true,
+                message: "macOS Keychain could not unlock Lightcal credentials".into(),
+            });
+        }
+        Err(_) => write_keychain_slot(LEGACY_KEYCHAIN_SLOT, None, true)?,
+    }
+    save_accounts(&Default::default())?;
+    Ok(crate::secure_store::StartOverOutcome::default())
 }
 
 pub fn load_credentials() -> Result<crate::secure_store::Credentials, String> {

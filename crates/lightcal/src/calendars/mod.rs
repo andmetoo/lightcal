@@ -4,10 +4,11 @@ pub mod google;
 pub mod ics;
 pub mod microsoft;
 pub mod sign_in;
+use crate::platform::ProviderSnapshot;
 use crate::platform::ProviderStatus;
 use crate::preferences::LocaleCode;
-use crate::{platform::ProviderSnapshot, secure_store::Credentials};
-use account::MicrosoftAccountState;
+use crate::secure_store::{AccountsStoreData, RefreshProvider, StoreError, StoredIcsSubscription};
+use account::{AccountState, LoadedAccount};
 use base64::Engine;
 use calendar_core::LocalDate;
 use std::{
@@ -15,24 +16,47 @@ use std::{
     path::Path,
 };
 
+/// Maximum connected OAuth accounts per provider (ADR 0018).
+pub const MAX_ACCOUNTS_PER_PROVIDER: usize = 5;
+
 pub struct GoogleConfiguration {
     pub client_id: String,
     pub client_secret: String,
 }
 
+/// Encrypted credential storage error surfaced to Accounts without loading providers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageIssue {
+    ReadFailed { legacy: bool, message: String },
+    DecryptFailed { legacy: bool, message: String },
+    Corrupted { legacy: bool, message: String },
+}
+
+impl From<StoreError> for StorageIssue {
+    fn from(value: StoreError) -> Self {
+        match value {
+            StoreError::ReadFailed { legacy, message } => Self::ReadFailed { legacy, message },
+            StoreError::DecryptFailed { legacy, message } => {
+                Self::DecryptFailed { legacy, message }
+            }
+            StoreError::Corrupted { legacy, message } => Self::Corrupted { legacy, message },
+            StoreError::WriteFailed(message) => Self::ReadFailed {
+                legacy: false,
+                message,
+            },
+        }
+    }
+}
+
 pub struct CalendarLoad {
     pub snapshot: ProviderSnapshot,
-    pub microsoft: MicrosoftAccountState,
-    pub microsoft_error: String,
-    pub google_connected: bool,
-    pub google_needs_signin: bool,
-    pub google_configuration: Option<GoogleConfiguration>,
-    pub google_label: Option<String>,
-    pub google_error: String,
-    pub google_skipped: usize,
+    /// Outlook accounts in list order, then Google accounts in list order.
+    pub accounts: Vec<LoadedAccount>,
     /// Each ICS feed's error or note by feed id; the cards and the ICS status line both
     /// read it.
     pub ics_feed_errors: BTreeMap<String, String>,
+    /// Non-empty when `accounts.dpapi` (or legacy migration) could not be read.
+    pub storage_issue: Option<StorageIssue>,
 }
 
 pub fn random_key() -> Result<String, String> {
@@ -172,14 +196,19 @@ pub fn query(
     let store = crate::secure_store::SecureStore::new(dir);
     // The credential lock covers only this local read. Provider requests below can hang, so
     // they run without it; refreshed tokens are written back through `save_rotated_token`.
-    let mut credentials = {
+    let accounts_data = {
         let _guard = match crate::secure_store::credential_lock() {
             Ok(guard) => guard,
-            Err(error) => return failure(error),
+            Err(error) => {
+                return storage_failure(StorageIssue::ReadFailed {
+                    legacy: false,
+                    message: error,
+                })
+            }
         };
-        match store.load() {
-            Ok(c) => c,
-            Err(error) => return failure(error),
+        match store.load_accounts() {
+            Ok(data) => data,
+            Err(error) => return storage_failure(error.into()),
         }
     };
     let mut snapshot = ProviderSnapshot {
@@ -188,88 +217,151 @@ pub fn query(
         occurrences: Vec::new(),
     };
     let mut errors = Vec::new();
-    let mut account = MicrosoftAccountState::Disconnected;
-    let mut microsoft_error = String::new();
-    if credentials.microsoft_refresh_token.is_some() {
-        account = MicrosoftAccountState::Unavailable {
+    let mut loaded_accounts = Vec::new();
+
+    for stored in &accounts_data.microsoft_accounts {
+        let mut state = AccountState::Unavailable {
             saved_credentials: true,
         };
+        let mut error_msg = String::new();
+        let mut skipped = 0;
+        let mut resolved_account_id = stored.account_id.clone();
+        let mut resolved_label = stored.label.clone();
         match microsoft::query(
             anchor,
             microsoft_client_id,
             selected,
-            &mut credentials,
+            stored,
             &store,
-            &mut account,
+            &mut state,
             locale,
         ) {
             Ok(data) => {
-                if let ProviderStatus::ProviderUnavailable(ref e) = data.status {
-                    microsoft_error = e.clone();
+                skipped = data.skipped;
+                if let Some(identity) = data.discovered_identity {
+                    if stored.account_id.is_none()
+                        || (identity.label.is_some() && stored.label != identity.label)
+                    {
+                        let _ = crate::secure_store::save_account_identity(
+                            &store,
+                            RefreshProvider::Microsoft,
+                            &stored.key,
+                            Some(&identity.account_id),
+                            identity.label.as_deref(),
+                        );
+                    }
+                    if resolved_account_id.is_none() {
+                        resolved_account_id = Some(identity.account_id);
+                    }
+                    if identity.label.is_some() {
+                        resolved_label = identity.label;
+                    }
                 }
-                append_provider(&mut snapshot, data, &mut errors);
+                if let ProviderStatus::ProviderUnavailable(ref e) = data.snapshot.status {
+                    error_msg = e.clone();
+                }
+                append_provider(&mut snapshot, data.snapshot, &mut errors);
             }
             Err(e) => {
-                // A hard failure (token refresh, Graph rejecting the request) also belongs
-                // on the Outlook card; the card decides whether it reads as offline.
-                microsoft_error = e.clone();
-                errors.push(e);
+                if !matches!(state, AccountState::NeedsSignIn) {
+                    error_msg = e.clone();
+                    errors.push(e);
+                }
             }
         }
+        loaded_accounts.push(LoadedAccount {
+            provider: RefreshProvider::Microsoft,
+            key: stored.key.clone(),
+            account_id: resolved_account_id,
+            label: resolved_label,
+            state,
+            error: error_msg,
+            skipped,
+            client_id: stored.client_id.clone(),
+            client_secret: None,
+        });
     }
-    // A transport/configuration failure does not disconnect saved credentials.
-    // Keep manual refresh available unless authorization explicitly expired.
-    let mut google_connected = credentials.google_refresh_token.is_some();
-    let google_configuration = google_connected.then(|| GoogleConfiguration {
-        client_id: credentials
-            .google_client_id
-            .clone()
-            .unwrap_or_else(|| google_client_id.to_string()),
-        client_secret: credentials
-            .google_client_secret
-            .clone()
-            .unwrap_or_else(|| google_client_secret.to_string()),
-    });
-    let mut google_needs_signin = false;
-    let mut google_label = None;
-    let mut google_error = String::new();
-    let mut google_skipped = 0;
-    if credentials.google_refresh_token.is_some() {
+
+    for stored in &accounts_data.google_accounts {
+        let mut state = AccountState::Unavailable {
+            saved_credentials: true,
+        };
+        let mut error_msg = String::new();
+        let mut skipped = 0;
+        let mut resolved_account_id = stored.account_id.clone();
+        let mut resolved_label = stored.label.clone();
         match google::query(
             anchor,
             google_client_id,
             google_client_secret,
             selected,
-            &mut credentials,
+            stored,
             &store,
         ) {
             Ok(data) => {
-                google_needs_signin = data.needs_signin;
-                google_connected = !data.needs_signin;
-                google_label = data.label;
-                google_skipped = data.skipped;
+                if data.needs_signin {
+                    state = AccountState::NeedsSignIn;
+                } else {
+                    if let Some(identity) = data.discovered_identity {
+                        if stored.account_id.is_none()
+                            || (identity.label.is_some() && stored.label != identity.label)
+                        {
+                            let _ = crate::secure_store::save_account_identity(
+                                &store,
+                                RefreshProvider::Google,
+                                &stored.key,
+                                Some(&identity.account_id),
+                                identity.label.as_deref(),
+                            );
+                        }
+                        if resolved_account_id.is_none() {
+                            resolved_account_id = Some(identity.account_id);
+                        }
+                        if identity.label.is_some() {
+                            resolved_label = identity.label;
+                        }
+                    } else if data.label.is_some() {
+                        resolved_label = data.label.clone();
+                    }
+                    state = AccountState::Connected {
+                        label: resolved_label.clone(),
+                    };
+                }
+                skipped = data.skipped;
                 if let ProviderStatus::ProviderUnavailable(ref e) = data.snapshot.status {
-                    google_error = e.clone();
+                    error_msg = e.clone();
                 }
                 append_provider(&mut snapshot, data.snapshot, &mut errors);
             }
             Err(e) => {
-                google_needs_signin = crate::net::is_sign_in_required(&e);
-                if google_needs_signin {
-                    google_connected = false;
+                if crate::net::is_sign_in_required(&e) {
+                    state = AccountState::NeedsSignIn;
                 } else {
-                    google_error = e.clone();
+                    error_msg = e.clone();
                     errors.push(e);
                 }
             }
         }
+        loaded_accounts.push(LoadedAccount {
+            provider: RefreshProvider::Google,
+            key: stored.key.clone(),
+            account_id: resolved_account_id,
+            label: resolved_label,
+            state,
+            error: error_msg,
+            skipped,
+            client_id: stored.client_id.clone(),
+            client_secret: stored.client_secret.clone(),
+        });
     }
+
     let mut ics_feed_errors = BTreeMap::new();
-    for feed in credentials
+    for stored_feed in accounts_data
         .ics
         .iter()
         .filter(|_| !cfg!(target_os = "macos"))
     {
+        let feed = stored_feed.to_subscription();
         snapshot.sources.push(calendar_core::CalendarSource {
             id: feed.id.clone(),
             name: feed.name.clone(),
@@ -277,7 +369,7 @@ pub fn query(
             color_hex: feed.color.clone(),
         });
         if selected.contains(&feed.id) {
-            match ics::fetch(feed, anchor) {
+            match ics::fetch(&feed, anchor) {
                 Ok(parsed) => {
                     // Cache canonical diagnostics; render warnings in the UI's
                     // current language, including after a language change.
@@ -305,15 +397,9 @@ pub fn query(
     finish_status(&mut snapshot, &errors);
     CalendarLoad {
         snapshot,
-        microsoft: account,
-        microsoft_error,
-        google_connected,
-        google_needs_signin,
-        google_configuration,
-        google_label,
-        google_error,
-        google_skipped,
+        accounts: loaded_accounts,
         ics_feed_errors,
+        storage_issue: None,
     }
 }
 
@@ -369,19 +455,16 @@ fn finish_status(snapshot: &mut ProviderSnapshot, errors: &[String]) {
     };
 }
 
-fn failure(error: String) -> CalendarLoad {
+fn storage_failure(issue: StorageIssue) -> CalendarLoad {
+    let error = match &issue {
+        StorageIssue::ReadFailed { message, .. }
+        | StorageIssue::DecryptFailed { message, .. }
+        | StorageIssue::Corrupted { message, .. } => message.clone(),
+    };
     CalendarLoad {
-        microsoft: MicrosoftAccountState::Unavailable {
-            saved_credentials: false,
-        },
-        microsoft_error: String::new(),
-        google_connected: false,
-        google_needs_signin: false,
-        google_configuration: None,
-        google_label: None,
-        google_error: String::new(),
-        google_skipped: 0,
+        accounts: Vec::new(),
         ics_feed_errors: BTreeMap::new(),
+        storage_issue: Some(issue),
         snapshot: ProviderSnapshot {
             status: ProviderStatus::ProviderUnavailable(error),
             sources: Vec::new(),
@@ -390,20 +473,21 @@ fn failure(error: String) -> CalendarLoad {
     }
 }
 
-pub fn add_feed(credentials: &mut Credentials, name: &str, raw: &str) -> Result<String, String> {
+pub fn add_feed(accounts: &mut AccountsStoreData, name: &str, raw: &str) -> Result<String, String> {
     let url = crate::net::https_url(raw.trim())?;
     if name.trim().is_empty() || name.len() > 100 {
         return Err("Enter a calendar name (1–100 characters)".into());
     }
-    if credentials.ics.iter().any(|feed| feed.url == url.as_str()) {
+    if accounts.ics.iter().any(|feed| feed.url == url.as_str()) {
         return Err("This subscription is already connected".into());
     }
     let id = format!("ics:{}", random_key()?);
-    credentials.ics.push(crate::secure_store::IcsSubscription {
+    accounts.ics.push(StoredIcsSubscription {
         id: id.clone(),
         name: name.trim().into(),
         url: url.into(),
         color: "#10B981".into(),
+        migrated_from_sha256: None,
     });
     Ok(id)
 }
@@ -610,14 +694,20 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("lightcal-google-retry-{}", random_key().unwrap()));
         let store = crate::secure_store::SecureStore::new(&dir);
-        let credentials = Credentials {
-            google_refresh_token: Some("fixture-refresh-token".into()),
-            // Invalid configuration exercises the failure branch without network traffic.
-            google_client_id: Some("invalid-fixture-client".into()),
-            google_client_secret: Some("fixture-desktop-secret".into()),
-            ..Credentials::default()
+        let data = AccountsStoreData {
+            google_accounts: vec![crate::secure_store::StoredAccount {
+                key: "a1b2c3d4".into(),
+                account_id: None,
+                label: None,
+                refresh_token: "fixture-refresh-token".into(),
+                // Invalid configuration exercises the failure branch without network traffic.
+                client_id: Some("invalid-fixture-client".into()),
+                client_secret: Some("fixture-desktop-secret".into()),
+                migrated_from_sha256: None,
+            }],
+            ..AccountsStoreData::default()
         };
-        store.save(&credentials).unwrap();
+        store.save_accounts(&data).unwrap();
         let result = query(
             LocalDate::new(2026, 11, 1).unwrap(),
             &dir,
@@ -628,14 +718,21 @@ mod tests {
             false,
             LocaleCode::En,
         );
-        assert!(result.google_connected);
-        assert!(!result.google_needs_signin);
-        assert!(!result.google_error.is_empty());
-        let configuration = result.google_configuration.unwrap();
-        assert_eq!(configuration.client_id, "invalid-fixture-client");
-        assert_eq!(configuration.client_secret, "fixture-desktop-secret");
-        assert!(store.load().unwrap().google_refresh_token.is_some());
-        std::fs::remove_file(dir.join("credentials.dpapi")).unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        assert!(result.storage_issue.is_none());
+        assert_eq!(result.accounts.len(), 1);
+        let acc = &result.accounts[0];
+        assert_eq!(acc.provider, RefreshProvider::Google);
+        assert_eq!(acc.key, "a1b2c3d4");
+        assert!(matches!(
+            acc.state,
+            AccountState::Unavailable {
+                saved_credentials: true
+            }
+        ));
+        assert!(!acc.error.is_empty());
+        assert_eq!(acc.client_id.as_deref(), Some("invalid-fixture-client"));
+        assert_eq!(acc.client_secret.as_deref(), Some("fixture-desktop-secret"));
+        assert_eq!(store.load_accounts().unwrap().google_accounts.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

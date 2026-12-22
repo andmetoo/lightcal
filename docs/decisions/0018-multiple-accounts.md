@@ -1,7 +1,6 @@
 # ADR 0018: Several accounts from the same provider
 
-Date: 2026-11-04. Status: accepted by the owner on 2026-11-04 (answers
-under [Owner decisions](#owner-decisions)).
+Date: 2026-11-04. Status: implemented on 2026-12-22 (with macOS Keychain `"accounts-v2"` parity from [ADR 0019](0019-macos-support.md) and collapsible account cards from the approved Stage 0 design).
 
 ## Context
 

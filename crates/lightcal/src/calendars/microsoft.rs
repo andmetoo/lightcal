@@ -1,9 +1,9 @@
 //! Microsoft Graph delegated read-only Calendar API and desktop PKCE sign-in.
-use super::account::MicrosoftAccountState;
+use super::account::{AccountIdentity, AccountState, AuthTokens, IdentityError};
 use super::{random_key, range};
 use crate::{
     platform::{ProviderSnapshot, ProviderStatus},
-    secure_store::{Credentials, SecureStore},
+    secure_store::{RefreshProvider, SecureStore, StoredAccount},
 };
 use base64::Engine;
 use calendar_core::{CalendarOccurrence, CalendarSource, LocalDate};
@@ -74,7 +74,7 @@ pub fn valid_client_id(raw: &str) -> bool {
         })
 }
 
-pub fn connect(client_id: &str, open_browser: impl FnOnce(String)) -> Result<String, String> {
+pub fn connect(client_id: &str, open_browser: impl FnOnce(String)) -> Result<AuthTokens, String> {
     connect_with_timeout(client_id, Duration::from_secs(180), open_browser)
 }
 
@@ -82,7 +82,7 @@ fn connect_with_timeout(
     client_id: &str,
     timeout: Duration,
     open_browser: impl FnOnce(String),
-) -> Result<String, String> {
+) -> Result<AuthTokens, String> {
     if !valid_client_id(client_id) {
         return Err("Configure a Microsoft Entra Desktop app Client ID first (see provider setup documentation)".into());
     }
@@ -156,13 +156,54 @@ fn connect_with_timeout(
             ("scope", SCOPES),
         ],
     )?;
-    response["refresh_token"]
+    let refresh_token = response["refresh_token"]
         .as_str()
         .filter(|s| !s.is_empty())
         .map(String::from)
         .ok_or_else(|| {
-            "Microsoft did not grant offline calendar access; reconnect and consent".into()
-        })
+            "Microsoft did not grant offline calendar access; reconnect and consent".to_string()
+        })?;
+    let access_token = response["access_token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| "Microsoft returned no calendar access token".to_string())?;
+    Ok(AuthTokens {
+        access_token,
+        refresh_token,
+    })
+}
+
+/// Extracts account identity from Microsoft Graph `/me/calendars` items.
+pub fn extract_identity(calendars: &[Value]) -> Result<AccountIdentity, IdentityError> {
+    let default = calendars
+        .iter()
+        .find(|calendar| calendar["isDefaultCalendar"].as_bool() == Some(true))
+        .ok_or(IdentityError::NoCalendarToRead)?;
+    let id = default["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or(IdentityError::NoCalendarToRead)?;
+    let label = default["owner"]["address"]
+        .as_str()
+        .filter(|address| !address.is_empty())
+        .map(str::to_string);
+    Ok(AccountIdentity {
+        account_id: id.to_string(),
+        label,
+    })
+}
+
+/// Reads the signed-in Microsoft account's default calendar ID without any extra OAuth scope.
+pub fn fetch_identity(access_token: &str) -> Result<AccountIdentity, IdentityError> {
+    let mut state = AccountState::Connecting;
+    let calendars = graph_pages(
+        "https://graph.microsoft.com/v1.0/me/calendars?$top=100",
+        access_token,
+        &mut state,
+    )
+    .map_err(IdentityError::CalendarRequestFailed)?;
+    extract_identity(&calendars)
 }
 
 fn handle_callback_line(
@@ -229,11 +270,7 @@ fn callback_code(line: &str, expected_state: &str) -> Result<Option<String>, Str
     Ok(Some(codes[0].1.to_string()))
 }
 
-fn graph_pages(
-    raw: &str,
-    token: &str,
-    account: &mut MicrosoftAccountState,
-) -> Result<Vec<Value>, String> {
+fn graph_pages(raw: &str, token: &str, account: &mut AccountState) -> Result<Vec<Value>, String> {
     let mut next = Some(raw.to_string());
     let mut items = Vec::new();
     for _ in 0..100 {
@@ -254,7 +291,7 @@ fn graph_pages(
             8 * 1024 * 1024,
         )?;
         if status == 401 {
-            *account = MicrosoftAccountState::NeedsSignIn;
+            *account = AccountState::NeedsSignIn;
         }
         if status != 200 {
             return Err(format!(
@@ -278,25 +315,27 @@ fn graph_pages(
     Err("Microsoft calendar pagination exceeded the supported limit".into())
 }
 
+pub struct MicrosoftQuery {
+    pub snapshot: ProviderSnapshot,
+    pub discovered_identity: Option<AccountIdentity>,
+    pub skipped: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn query(
     anchor: LocalDate,
     client_id: &str,
     selected: &BTreeSet<String>,
-    credentials: &mut Credentials,
+    stored: &StoredAccount,
     store: &SecureStore,
-    account: &mut MicrosoftAccountState,
+    account: &mut AccountState,
     _locale: crate::preferences::LocaleCode,
-) -> Result<ProviderSnapshot, String> {
-    let configured_client = credentials.microsoft_client_id.clone();
-    let client_id = configured_client.as_deref().unwrap_or(client_id);
+) -> Result<MicrosoftQuery, String> {
+    let client_id = stored.client_id.as_deref().unwrap_or(client_id);
     if !valid_client_id(client_id) {
         return Err("Set the Microsoft Desktop app Client ID before refreshing".into());
     }
-    let refresh = credentials
-        .microsoft_refresh_token
-        .clone()
-        .ok_or("Connect Microsoft first")?;
-    let refresh = refresh.as_str();
+    let refresh = stored.refresh_token.as_str();
     let response = crate::net::post_form_detailed(
         TOKEN_URL,
         &[
@@ -308,7 +347,7 @@ pub fn query(
     )
     .map_err(|error| {
         if matches!(error, crate::net::AuthenticationError::SignInRequired) {
-            *account = MicrosoftAccountState::NeedsSignIn;
+            *account = AccountState::NeedsSignIn;
         }
         error.message()
     })?;
@@ -316,30 +355,31 @@ pub fn query(
         .as_str()
         .ok_or("Microsoft returned no calendar access token")?;
     if let Some(rotated) = response["refresh_token"].as_str() {
-        credentials.microsoft_refresh_token = Some(rotated.to_string());
         // Lock only for this local write; skipped if the account was disconnected meanwhile.
         crate::secure_store::save_rotated_token(
             store,
-            crate::secure_store::RefreshProvider::Microsoft,
+            RefreshProvider::Microsoft,
+            &stored.key,
             refresh,
             rotated,
-        )?;
+        )
+        .map_err(String::from)?;
     }
-    *account = MicrosoftAccountState::Connected { label: None };
+    *account = AccountState::Connected { label: None };
     let calendars = graph_pages(
         "https://graph.microsoft.com/v1.0/me/calendars?$top=100",
         token,
         account,
     )?;
-    let owner = calendars
-        .iter()
-        .find(|calendar| calendar["isDefaultCalendar"].as_bool() == Some(true))
-        .and_then(|calendar| calendar["owner"]["address"].as_str())
-        .filter(|address| !address.is_empty())
-        .map(String::from);
-    if let MicrosoftAccountState::Connected { label } = account {
-        *label = owner;
+    let discovered_identity = extract_identity(&calendars).ok();
+    let owner = discovered_identity
+        .as_ref()
+        .and_then(|id| id.label.clone())
+        .or_else(|| stored.label.clone());
+    if let AccountState::Connected { label } = account {
+        *label = owner.clone();
     }
+    let account_label = owner.unwrap_or_else(|| "Outlook".to_string());
     let (from, to) = range(anchor);
     let mut result = ProviderSnapshot {
         status: ProviderStatus::Available,
@@ -347,11 +387,12 @@ pub fn query(
         occurrences: Vec::new(),
     };
     let mut errors: Vec<String> = Vec::new();
+    let mut total_skipped = 0;
     for calendar in calendars {
         let remote_id = calendar["id"]
             .as_str()
             .ok_or("Microsoft returned a calendar without an ID")?;
-        let id = format!("graph:{remote_id}");
+        let id = format!("graph:{}:{remote_id}", stored.key);
         let color = calendar["hexColor"]
             .as_str()
             .filter(|s| {
@@ -361,7 +402,7 @@ pub fn query(
         result.sources.push(CalendarSource {
             id: id.clone(),
             name: calendar["name"].as_str().unwrap_or("Outlook").into(),
-            account_label: "Microsoft Graph · Outlook".into(),
+            account_label: account_label.clone(),
             color_hex: color.into(),
         });
         if !selected.contains(&id) {
@@ -387,10 +428,11 @@ pub fn query(
             )
             .append_pair("$top", "1000");
         let outcome = graph_pages(uri.as_str(), token, account);
-        let hard = matches!(account, MicrosoftAccountState::NeedsSignIn);
+        let hard = matches!(account, AccountState::NeedsSignIn);
         let name = calendar["name"].as_str().unwrap_or("Outlook");
         let skipped = merge_calendar(&mut result, &mut errors, outcome, name, &id, color, hard)?;
         if skipped > 0 {
+            total_skipped += skipped;
             // The UI translates this cached diagnostic at presentation time.
             errors.push(super::skipped_events_note(
                 crate::preferences::LocaleCode::En,
@@ -402,7 +444,11 @@ pub fn query(
     if !errors.is_empty() {
         result.status = ProviderStatus::ProviderUnavailable(errors.join("\n"));
     }
-    Ok(result)
+    Ok(MicrosoftQuery {
+        snapshot: result,
+        discovered_identity,
+        skipped: total_skipped,
+    })
 }
 
 /// Returns the readable events of one calendar and how many were skipped as unparsable.

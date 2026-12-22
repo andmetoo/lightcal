@@ -50,7 +50,7 @@ component SponsorButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 }
-import { AccountCardItem, CalendarDateSize, CalendarSourceItem, SettingsStrings, WeekdayChipItem, MenuEntry, LocalCardData } from "types.slint";
+import { AccountCardItem, CalendarDateSize, CalendarSourceItem, LegacyAddPromptData, SettingsStrings, StorageCardData, WeekdayChipItem, MenuEntry, LocalCardData } from "types.slint";
 
 // 24-unit stroke icons used by settings (Lucide-style geometry from the boards).
 component Glyph inherits Path {
@@ -71,6 +71,7 @@ component Glyph inherits Path {
     stroke-line-cap: round;
     commands: root.name == "chevron-left" ? "M15 18 L9 12 L15 6"
         : root.name == "chevron-right" ? "M9 18 L15 12 L9 6"
+        : root.name == "chevron-down" ? "M6 9 L12 15 L18 9"
         : root.name == "check" ? "M20 6 L9 17 L4 12"
         : root.name == "close" ? "M18 6 L6 18 M6 6 L18 18"
         : root.name == "external" ? "M7 17 L17 7 M8 7 L17 7 L17 16"
@@ -429,9 +430,11 @@ component MessageBox inherits Rectangle {
     in property <bool> warn: false;
     in property <bool> dismissible: false;
     in property <string> dismiss-label;
+    in property <string> action-label: "";
     callback dismissed();
+    callback action();
 
-    height: msg.preferred-height + 16px;
+    height: Math.max(msg.preferred-height, root.action-label != "" ? 20px : 0px) + 16px;
     border-radius: Theme.radius-control;
     border-width: 1px;
     border-color: Theme.card-line;
@@ -455,12 +458,25 @@ component MessageBox inherits Rectangle {
     msg := Text {
         x: 38px;
         y: 8px;
-        width: parent.width - 48px - (root.dismissible ? 24px : 0px);
+        width: parent.width - 48px
+            - (root.dismissible ? 24px : 0px)
+            - (root.action-label != "" ? action-box.preferred-width + 10px : 0px);
         text: root.text;
         font-size: Theme.type-caption;
         font-weight: Theme.weight-medium;
         color: Theme.ink;
         wrap: word-wrap;
+    }
+    action-box := HorizontalLayout {
+        visible: root.action-label != "";
+        x: parent.width - self.preferred-width - 10px - (root.dismissible ? 24px : 0px);
+        y: (parent.height - self.preferred-height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        LinkButton {
+            label: root.action-label;
+            clicked => { root.action(); }
+        }
     }
     if root.dismissible : Rectangle {
         x: parent.width - 30px;
@@ -820,20 +836,21 @@ component SettingsCard inherits Rectangle {
     }
 }
 
-// Provider choice row (.prov), 44 px, used by the Accounts empty state.
+// Provider choice row (.prov), 48 px, used by the Accounts empty state and Add view.
 component ProviderRow inherits Rectangle {
     in property <string> title;
     in property <string> desc;
     in property <string> letter;
     in property <string> glyph;
     in property <color> tile;
+    in property <string> count-badge: "";
+    in property <bool> count-full: false;
     in property <bool> divider: false;
     in property <bool> enabled: true;
     callback clicked();
 
-    height: 44px;
+    min-height: 48px;
     background: touch.has-hover && root.enabled ? Theme.hover : transparent;
-    opacity: root.enabled ? 1 : 0.5;
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => {
@@ -852,13 +869,16 @@ component ProviderRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        spacing: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 11px;
         Centered {
             Rectangle {
                 width: 28px;
                 height: 28px;
                 border-radius: 8px;
                 background: root.tile;
+                opacity: root.enabled ? 1 : 0.45;
                 if root.glyph == "" : Text {
                     width: parent.width;
                     height: parent.height;
@@ -881,24 +901,45 @@ component ProviderRow inherits Rectangle {
         }
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             alignment: center;
             spacing: 1px;
             Text {
                 text: root.title;
                 font-size: Theme.type-body;
                 font-weight: Theme.weight-medium;
-                color: Theme.ink;
+                color: root.enabled ? Theme.ink : Theme.ink2;
                 overflow: elide;
             }
             Text {
                 text: root.desc;
-                font-size: Theme.type-caption;
+                font-size: Theme.type-small;
                 color: Theme.ink2;
+                wrap: root.count-full ? word-wrap : no-wrap;
                 overflow: elide;
             }
         }
+        if root.count-badge != "" : Centered {
+            Rectangle {
+                height: 20px;
+                width: count-text.preferred-width + 14px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: root.count-full ? Theme.warn : Theme.card-line;
+                background: Theme.detail-bg;
+                count-text := Text {
+                    text: root.count-badge;
+                    font-size: Theme.type-small;
+                    font-weight: Theme.weight-medium;
+                    color: root.count-full ? Theme.warn : Theme.ink2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
         Centered {
-            Glyph {
+            width: 14px;
+            if root.enabled : Glyph {
                 name: "chevron-right";
                 size: 14px;
             }
@@ -910,58 +951,43 @@ component ProviderRow inherits Rectangle {
     }
 }
 
-// One connected account: header, optional notice, calendar rows (.cr).
-component AccountCard inherits Rectangle {
-    in property <bool> macos: false;
-    in property <AccountCardItem> card;
-    in property <string> refresh-label;
-    in property <string> more-label;
-    in property <string> open-calendar-label;
-    in property <bool> enabled: true;
-    callback action(string);
-    callback refresh(string);
-    callback disconnect(string);
-    callback open-calendar();
-    callback toggle-source(string);
+// Encrypted credential storage recovery card (matches LocalCard styling).
+component StorageCard inherits Rectangle {
+    in property <StorageCardData> data;
+    callback try-now();
+    callback ask-start-over();
+    callback confirm-start-over();
+    callback cancel-start-over();
+    callback show-folder();
+    callback ok();
 
     background: Theme.card;
     border-width: 1px;
     border-color: Theme.card-line;
     border-radius: Theme.radius-card;
+    clip: true;
 
     VerticalLayout {
         padding: 1px;
-        padding-bottom: root.card.notice-kind == 0 || root.card.sources.length > 0 || root.card.empty-text != "" ? 5px : 1px;
-
         HorizontalLayout {
-            height: 52px;
-            padding-left: 11px;
-            padding-right: 7px;
+            height: 46px;
+            padding-left: 12px;
+            padding-right: 12px;
             spacing: 10px;
             Centered {
                 Rectangle {
                     width: 28px;
                     height: 28px;
-                    border-radius: 14px;
+                    border-radius: 8px;
                     background: Theme.detail-bg;
                     border-width: 1px;
                     border-color: Theme.card-line;
-                    if root.macos && root.card.id == "windows" : Glyph {
+                    Glyph {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
-                        name: "calendar";
-                        size: 16px;
-                        color: Theme.ink;
-                    }
-                    if !root.macos || root.card.id != "windows" : Text {
-                        width: parent.width;
-                        height: parent.height;
-                        text: root.card.initial;
-                        font-size: Theme.type-caption;
-                        font-weight: Theme.weight-semibold;
-                        color: Theme.ink;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                        name: "lock";
+                        size: 14px;
+                        color: Theme.ink2;
                     }
                 }
             }
@@ -970,44 +996,239 @@ component AccountCard inherits Rectangle {
                 min-width: 0px;
                 alignment: center;
                 Text {
-                    text: root.card.title;
+                    text: root.data.name;
                     font-size: Theme.type-body;
                     font-weight: Theme.weight-semibold;
                     color: Theme.ink;
                     overflow: elide;
                 }
-                if root.card.detail != "" : Text {
-                    text: root.card.detail;
+                Text {
+                    text: root.data.sub;
                     font-size: Theme.type-caption;
                     color: Theme.ink2;
                     overflow: elide;
                 }
             }
-            if root.card.can-refresh : Centered {
-                GhostButton {
-                    icon: "refresh";
-                    label: root.refresh-label;
-                    enabled: root.enabled;
-                    clicked => { root.refresh(root.card.id); }
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            Rectangle {
+                border-radius: Theme.radius-control;
+                border-width: 1px;
+                border-color: Theme.card-line;
+                background: Theme.detail-bg;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 3px;
+                        border-radius: 1.5px;
+                        background: root.data.severity == 2 ? Theme.err
+                            : (root.data.severity == 3 ? Theme.accent : Theme.warn);
+                    }
+                    VerticalLayout {
+                        padding-top: 1px;
+                        alignment: start;
+                        Glyph {
+                            name: root.data.severity == 2 ? "alert"
+                                : (root.data.severity == 3 ? "check" : "warning");
+                            size: 14px;
+                            color: root.data.severity == 2 ? Theme.err
+                                : (root.data.severity == 3 ? Theme.accent : Theme.warn);
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text {
+                            text: root.data.head;
+                            font-size: Theme.type-caption;
+                            font-weight: Theme.weight-semibold;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.data.body;
+                            font-size: Theme.type-caption;
+                            color: Theme.ink2;
+                            wrap: word-wrap;
+                        }
+                        for file in root.data.files : Text {
+                            text: file;
+                            font-family: "Cascadia Mono";
+                            font-size: Theme.type-small;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                        if !root.data.running && (root.data.can-try-now || root.data.can-start-over || root.data.confirming || root.data.can-show-folder || root.data.can-ok) : HorizontalLayout {
+                            padding-top: 4px;
+                            spacing: 6px;
+                            alignment: start;
+                            if root.data.confirming : SmallButton {
+                                danger: true;
+                                label: root.data.start-over-label;
+                                clicked => { root.confirm-start-over(); }
+                            }
+                            if root.data.confirming : SmallButton {
+                                label: root.data.cancel-label;
+                                clicked => { root.cancel-start-over(); }
+                            }
+                            if !root.data.confirming && root.data.can-try-now : SmallButton {
+                                label: root.data.try-now-label;
+                                clicked => { root.try-now(); }
+                            }
+                            if !root.data.confirming && root.data.can-start-over : SmallButton {
+                                label: root.data.start-over-label;
+                                clicked => { root.ask-start-over(); }
+                            }
+                            if !root.data.confirming && root.data.can-show-folder : SmallButton {
+                                label: root.data.show-folder-label;
+                                clicked => { root.show-folder(); }
+                            }
+                            if !root.data.confirming && root.data.can-ok : ActButton {
+                                kind: "primary";
+                                button-height: 26px;
+                                label: root.data.ok-label;
+                                clicked => { root.ok(); }
+                            }
+                        }
+                    }
                 }
             }
-            if root.card.can-disconnect : Centered {
-                more := GhostButton {
-                    icon: "more";
-                    label: root.more-label;
-                    enabled: root.enabled;
-                    clicked => { menu.show(); }
+        }
+    }
+}
+
+// One connected account: colored provider badge, collapsible header, always-visible notice, calendar rows (.cr).
+component AccountCard inherits Rectangle {
+    in property <bool> macos: false;
+    in property <AccountCardItem> card;
+    in property <string> more-label;
+    in property <string> expand-label;
+    in property <string> collapse-label;
+    in property <string> open-calendar-label;
+    in property <bool> enabled: true;
+    callback toggle-collapse(string);
+    callback action(string);
+    callback secondary-action(string);
+    callback reconnect(string);
+    callback bulk-toggle(string, bool);
+    callback disconnect(string);
+    callback open-calendar();
+    callback toggle-source(string);
+
+    property <bool> show-rows: !root.card.collapsed && (root.card.sources.length > 0 || root.card.empty-text != "");
+    property <color> badge-color: root.card.provider-kind == "google" ? #3B82C4
+        : (root.card.provider-kind == "outlook" ? #0B6A9E
+        : (root.card.provider-kind == "windows" && root.macos ? #D73840 : #646464));
+
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.card-line;
+    border-radius: Theme.radius-card;
+
+    VerticalLayout {
+        padding: 1px;
+        padding-bottom: root.show-rows ? 5px : 1px;
+
+        header := Rectangle {
+            height: 48px;
+            border-radius: 9px;
+            background: root.card.collapsible && head-touch.has-hover ? Theme.hover : transparent;
+            animate background { duration: Motion.quick; easing: ease-out; }
+
+            head-touch := TouchArea {
+                enabled: root.card.collapsible;
+                clicked => { root.toggle-collapse(root.card.id); }
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 7px;
+                spacing: 10px;
+                Centered {
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 8px;
+                        background: root.badge-color;
+                        if root.card.provider-kind == "ics" : Glyph {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            name: "link";
+                            size: 14px;
+                            weight: 2.1;
+                            color: #FFFFFF;
+                        }
+                        if root.card.provider-kind == "windows" : Glyph {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            name: "calendar";
+                            size: 14px;
+                            weight: 2.0;
+                            color: #FFFFFF;
+                        }
+                        if root.card.provider-kind != "ics" && root.card.provider-kind != "windows" : Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.card.provider-kind == "google" ? "G"
+                                : (root.card.provider-kind == "outlook" ? "O" : root.card.initial);
+                            font-size: Theme.type-caption;
+                            font-weight: Theme.weight-bold;
+                            color: #FFFFFF;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    Text {
+                        text: root.card.title;
+                        font-size: Theme.type-body;
+                        font-weight: Theme.weight-semibold;
+                        color: Theme.ink;
+                        overflow: elide;
+                    }
+                    if root.card.detail != "" : Text {
+                        text: root.card.detail;
+                        font-size: Theme.type-caption;
+                        color: Theme.ink2;
+                        overflow: elide;
+                    }
+                }
+                if root.card.collapsible : Centered {
+                    GhostButton {
+                        icon: root.card.collapsed ? "chevron-right" : "chevron-down";
+                        label: root.card.collapsed ? root.expand-label : root.collapse-label;
+                        clicked => { root.toggle-collapse(root.card.id); }
+                    }
+                }
+                if root.card.can-disconnect || root.card.can-reconnect || root.card.can-bulk-toggle : Centered {
+                    more := GhostButton {
+                        icon: "more";
+                        label: root.more-label;
+                        enabled: root.enabled;
+                        clicked => { menu.show(); }
+                    }
                 }
             }
         }
 
-        // Needs attention: neutral strip with 3 px amber left bar, icon, ink text, and one action.
+        // Needs attention (notice-kind == 2): neutral strip with 3 px amber left bar + 1 action.
         if root.card.notice-kind == 2 : HorizontalLayout {
             padding-left: 8px;
             padding-right: 8px;
             padding-bottom: 6px;
             Rectangle {
-                height: max(42px, notice-text.preferred-height + 16px);
+                height: max(40px, notice-text.preferred-height + 14px);
                 border-radius: Theme.radius-control;
                 border-width: 1px;
                 border-color: Theme.card-line;
@@ -1052,7 +1273,103 @@ component AccountCard inherits Rectangle {
             }
         }
 
-        // Offline or informational: one quiet line.
+        // Inline confirmation (notice-kind == 4): accent left bar + Keep / Cancel.
+        if root.card.notice-kind == 4 : HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 6px;
+            Rectangle {
+                border-radius: Theme.radius-control;
+                border-width: 1px;
+                border-color: Theme.card-line;
+                background: Theme.detail-bg;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    padding-top: 7px;
+                    padding-bottom: 7px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+                    VerticalLayout {
+                        padding-top: 1px;
+                        alignment: start;
+                        Glyph {
+                            name: "info";
+                            size: 14px;
+                            color: Theme.accent;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        Text {
+                            text: root.card.notice;
+                            font-size: Theme.type-caption;
+                            font-weight: Theme.weight-medium;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            if root.card.action-label != "" : ActButton {
+                                kind: "primary";
+                                button-height: 26px;
+                                label: root.card.action-label;
+                                enabled: root.enabled;
+                                clicked => { root.action(root.card.id); }
+                            }
+                            if root.card.secondary-action-label != "" : SmallButton {
+                                label: root.card.secondary-action-label;
+                                clicked => { root.secondary-action(root.card.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quiet teal confirmation line (notice-kind == 3): check icon + text + OK.
+        if root.card.notice-kind == 3 : Rectangle {
+            VerticalLayout {
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    padding-top: 7px;
+                    padding-bottom: 7px;
+                    spacing: 8px;
+                    Centered {
+                        Glyph {
+                            name: "check";
+                            size: 14px;
+                            weight: 2.5;
+                            color: Theme.accent;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.card.notice;
+                        font-size: Theme.type-caption;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if root.card.action-label != "" : Centered {
+                        SmallButton {
+                            label: root.card.action-label;
+                            clicked => { root.action(root.card.id); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Offline or informational (notice-kind == 1): one quiet line.
         if root.card.notice-kind == 1 : Rectangle {
             height: quiet-text.preferred-height + 16px;
             Rectangle {
@@ -1079,7 +1396,7 @@ component AccountCard inherits Rectangle {
             }
         }
 
-        if root.card.notice-kind == 0 && (root.card.sources.length > 0 || root.card.empty-text != "") : Rectangle {
+        if root.card.notice-kind == 0 && root.show-rows : Rectangle {
             height: 5px;
             Rectangle {
                 x: 11px;
@@ -1090,73 +1407,83 @@ component AccountCard inherits Rectangle {
             }
         }
 
-        for src in root.card.sources : HorizontalLayout {
-            padding-left: 4px;
-            padding-right: 4px;
-            row := Rectangle {
-                height: 30px;
-                border-radius: Theme.radius-control;
-                background: row-touch.has-hover && root.enabled ? Theme.hover : transparent;
-                accessible-role: checkbox;
-                accessible-checked: src.checked;
-                accessible-label: src.name;
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 10px;
-                    Centered {
-                        Rectangle {
-                            width: 10px;
-                            height: 10px;
-                            border-radius: 5px;
-                            background: Theme.mark(src.swatch);
+        if !root.card.collapsed : VerticalLayout {
+            for src in root.card.sources : HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                row := Rectangle {
+                    height: 28px;
+                    border-radius: Theme.radius-control;
+                    background: row-touch.has-hover && root.enabled ? Theme.hover : transparent;
+                    accessible-role: checkbox;
+                    accessible-checked: src.checked;
+                    accessible-label: src.name;
+                    HorizontalLayout {
+                        padding-left: 17px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Centered {
+                            Rectangle {
+                                width: 10px;
+                                height: 10px;
+                                border-radius: 5px;
+                                background: Theme.mark(src.swatch);
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: src.name;
+                            font-size: Theme.type-body;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Centered {
+                            Checkbox {
+                                checked: src.checked;
+                            }
                         }
                     }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: src.name;
-                        font-size: Theme.type-body;
-                        color: Theme.ink;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    row-touch := TouchArea {
+                        enabled: root.enabled;
+                        clicked => { root.toggle-source(src.id); }
                     }
-                    Centered {
-                        Checkbox {
-                            checked: src.checked;
-                        }
-                    }
-                }
-                row-touch := TouchArea {
-                    enabled: root.enabled;
-                    clicked => { root.toggle-source(src.id); }
                 }
             }
-        }
 
-        if root.card.sources.length == 0 && root.card.empty-text != "" : HorizontalLayout {
-            height: 30px;
-            padding-left: 16px;
-            padding-right: 16px;
-            Text {
-                text: root.card.empty-text;
-                font-size: Theme.type-caption;
-                color: Theme.ink2;
-                vertical-alignment: center;
-                overflow: elide;
+            if root.card.sources.length == 0 && root.card.empty-text != "" : HorizontalLayout {
+                height: 30px;
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.card.empty-text;
+                    font-size: Theme.type-caption;
+                    color: Theme.ink2;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
         }
     }
 
     menu := PopupWindow {
-        x: root.width - 176px;
+        x: root.width - 186px;
         y: 42px;
-        width: 168px;
+        width: 178px;
         Menu {
+            if root.card.can-bulk-toggle : MenuOption {
+                label: root.card.bulk-toggle-label;
+                clicked => { root.bulk-toggle(root.card.id, root.card.bulk-toggle-select-all); }
+            }
+            if root.card.can-reconnect : MenuOption {
+                label: root.card.reconnect-label;
+                clicked => { root.reconnect(root.card.id); }
+            }
             if root.macos && root.card.id == "windows" : MenuOption {
                 label: root.open-calendar-label;
                 clicked => { root.open-calendar(); }
             }
-            MenuOption {
+            if root.card.can-disconnect : MenuOption {
                 label: root.card.disconnect-label;
                 clicked => { root.disconnect(root.card.id); }
             }
@@ -1397,6 +1724,7 @@ export component SettingsView inherits Rectangle {
     in property <bool> connection-busy;
     in property <bool> sign-in-cancelled;
     in property <string> connection-message;
+    in property <bool> connection-retryable: false;
     in property <bool> provider-loading;
     in property <string> label-language-text;
     in property <string> startup-status-text;
@@ -1438,6 +1766,17 @@ export component SettingsView inherits Rectangle {
     in property <string> current-theme-code;
     in property <SettingsStrings> copy;
     in property <[AccountCardItem]> account-cards;
+    in property <StorageCardData> storage-card;
+    in property <LegacyAddPromptData> legacy-add-prompt;
+    in property <int> google-account-count: 0;
+    in property <int> outlook-account-count: 0;
+    in property <bool> google-at-limit: false;
+    in property <bool> outlook-at-limit: false;
+    in property <string> google-limit-desc: "";
+    in property <string> outlook-limit-desc: "";
+    in property <bool> can-refresh-accounts: false;
+    in property <string> expand-label: "Expand calendars";
+    in property <string> collapse-label: "Collapse calendars";
     in property <LocalCardData> local-card;
     callback local-ok();
     callback local-show-folder();
@@ -1445,6 +1784,21 @@ export component SettingsView inherits Rectangle {
     callback local-ask-start-over();
     callback local-start-over();
     callback local-keep();
+    callback storage-try-now();
+    callback storage-ask-start-over();
+    callback storage-start-over();
+    callback storage-cancel-start-over();
+    callback storage-show-folder();
+    callback storage-ok();
+    callback toggle-account-card(string);
+    callback account-card-action(string);
+    callback account-card-secondary-action(string);
+    callback reconnect-account(string);
+    callback bulk-toggle-account-sources(string, bool);
+    callback disconnect-account(string);
+    callback legacy-add-reconnect();
+    callback legacy-add-another();
+    callback legacy-add-cancel();
     callback close-settings();
     callback open-settings(int);
     callback dismiss-startup-warning();
@@ -1991,6 +2345,8 @@ export component SettingsView inherits Rectangle {
 
                 if root.connection-message != "" : MessageBox {
                     text: root.connection-message;
+                    action-label: root.connection-retryable ? root.copy.try-again : "";
+                    action => { root.retry-sign-in(); }
                 }
                 if root.sign-in-cancelled : HorizontalLayout {
                     height: 28px;
@@ -2029,15 +2385,41 @@ export component SettingsView inherits Rectangle {
                     start-over => { root.local-start-over(); }
                     keep => { root.local-keep(); }
                 }
-                if root.account-cards.length == 0 || root.add-account-open : VerticalLayout {
+                if root.storage-card.visible && !root.add-account-open : StorageCard {
+                    data: root.storage-card;
+                    try-now => { root.storage-try-now(); }
+                    ask-start-over => { root.storage-ask-start-over(); }
+                    confirm-start-over => { root.storage-start-over(); }
+                    cancel-start-over => { root.storage-cancel-start-over(); }
+                    show-folder => { root.storage-show-folder(); }
+                    ok => { root.storage-ok(); }
+                }
+                if root.storage-card.visible && root.storage-card.note-text != "" && !root.macos && !root.add-account-open : HorizontalLayout {
+                    spacing: 6px;
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    Glyph {
+                        y: 1px;
+                        name: "info";
+                        size: 12px;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.storage-card.note-text;
+                        font-size: Theme.type-caption;
+                        color: Theme.ink2;
+                        wrap: word-wrap;
+                    }
+                }
+                if (root.account-cards.length == 0 && !root.storage-card.visible) || root.add-account-open : VerticalLayout {
                     spacing: 10px;
                     HorizontalLayout {
                         spacing: 6px;
                         padding-left: root.add-account-open && root.account-cards.length > 0 ? 0px : 2px;
                         if root.add-account-open && root.account-cards.length > 0 : Centered {
                             GhostButton {
-                                width: 24px;
-                                height: 24px;
+                                width: 28px;
+                                height: 28px;
                                 icon: "chevron-left";
                                 label: root.copy.back-label;
                                 clicked => { root.close-account-dialogs(); }
@@ -2061,6 +2443,66 @@ export component SettingsView inherits Rectangle {
                             }
                         }
                     }
+                    if root.legacy-add-prompt.visible : Rectangle {
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.card-line;
+                        border-radius: Theme.radius-card;
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Rectangle {
+                                width: 3px;
+                                border-radius: 1.5px;
+                                background: Theme.warn;
+                            }
+                            VerticalLayout {
+                                padding-top: 1px;
+                                alignment: start;
+                                Glyph {
+                                    name: "warning";
+                                    size: 14px;
+                                    color: Theme.warn;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 5px;
+                                Text {
+                                    text: root.legacy-add-prompt.title;
+                                    font-size: Theme.type-body;
+                                    font-weight: Theme.weight-semibold;
+                                    color: Theme.ink;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: root.legacy-add-prompt.desc;
+                                    font-size: Theme.type-caption;
+                                    color: Theme.ink2;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    padding-top: 2px;
+                                    spacing: 6px;
+                                    alignment: start;
+                                    ActButton {
+                                        kind: "primary";
+                                        button-height: 26px;
+                                        label: root.legacy-add-prompt.reconnect-label;
+                                        clicked => { root.legacy-add-reconnect(); }
+                                    }
+                                    SmallButton {
+                                        label: root.legacy-add-prompt.add-another-label;
+                                        clicked => { root.legacy-add-another(); }
+                                    }
+                                    SmallButton {
+                                        label: root.legacy-add-prompt.cancel-label;
+                                        clicked => { root.legacy-add-cancel(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Rectangle {
                         background: Theme.card;
                         border-width: 1px;
@@ -2071,19 +2513,23 @@ export component SettingsView inherits Rectangle {
                             padding: 1px;
                             ProviderRow {
                                 title: root.copy.google-title;
-                                desc: root.copy.google-desc;
+                                desc: root.google-at-limit ? root.google-limit-desc : root.copy.google-desc;
                                 letter: "G";
                                 tile: #3B82C4;
-                                enabled: root.add-account-enabled;
+                                count-badge: root.google-account-count > 0 ? root.google-account-count + " / 5" : "";
+                                count-full: root.google-at-limit;
+                                enabled: root.add-account-enabled && !root.google-at-limit;
                                 clicked => { root.choose-google-account(); }
                             }
                             ProviderRow {
                                 title: root.copy.outlook-title;
-                                desc: root.copy.outlook-desc;
+                                desc: root.outlook-at-limit ? root.outlook-limit-desc : root.copy.outlook-desc;
                                 letter: "O";
                                 tile: #0B6A9E;
+                                count-badge: root.outlook-account-count > 0 ? root.outlook-account-count + " / 5" : "";
+                                count-full: root.outlook-at-limit;
                                 divider: true;
-                                enabled: root.add-account-enabled;
+                                enabled: root.add-account-enabled && !root.outlook-at-limit;
                                 clicked => { root.choose-outlook-account(); }
                             }
                             if !root.macos : ProviderRow {
@@ -2121,7 +2567,7 @@ export component SettingsView inherits Rectangle {
                     spacing: 8px;
                     HorizontalLayout {
                         height: 28px;
-                        spacing: 8px;
+                        spacing: 6px;
                         Text {
                             horizontal-stretch: 1;
                             text: root.copy.connected-accounts;
@@ -2131,6 +2577,31 @@ export component SettingsView inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                         }
+                        Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            ControlFrame {
+                                width: 100%;
+                                height: 100%;
+                                hovered: ref-touch.has-hover && root.can-refresh-accounts;
+                                pressed: ref-touch.pressed && root.can-refresh-accounts;
+                            }
+                            opacity: root.can-refresh-accounts ? 1 : 0.45;
+                            accessible-role: button;
+                            accessible-label: root.copy.refresh-label;
+                            Glyph {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                name: "refresh";
+                                size: 14px;
+                                weight: 1.9;
+                                color: ref-touch.has-hover ? Theme.ink : Theme.ink2;
+                            }
+                            ref-touch := TouchArea {
+                                enabled: root.can-refresh-accounts;
+                                clicked => { root.refresh-calendars(); }
+                            }
+                        }
                         ActButton {
                             icon: "plus";
                             label: root.copy.add-account;
@@ -2139,40 +2610,30 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                     if !root.macos : LocalCard {
-                    data: root.local-card;
-                    toggle => { root.toggle-calendar-source("local"); }
-                    ok => { root.local-ok(); }
-                    show-folder => { root.local-show-folder(); }
-                    try-now => { root.local-try-now(); }
-                    ask-start-over => { root.local-ask-start-over(); }
-                    start-over => { root.local-start-over(); }
-                    keep => { root.local-keep(); }
-                }
+                        data: root.local-card;
+                        toggle => { root.toggle-calendar-source("local"); }
+                        ok => { root.local-ok(); }
+                        show-folder => { root.local-show-folder(); }
+                        try-now => { root.local-try-now(); }
+                        ask-start-over => { root.local-ask-start-over(); }
+                        start-over => { root.local-start-over(); }
+                        keep => { root.local-keep(); }
+                    }
                     for card in root.account-cards : AccountCard {
                         macos: root.macos;
                         card: card;
-                        refresh-label: root.copy.refresh-label;
                         more-label: root.copy.more-label;
+                        expand-label: root.expand-label;
+                        collapse-label: root.collapse-label;
                         open-calendar-label: root.mac-open-calendar-label;
                         enabled: !root.provider-loading && !root.connection-busy;
+                        toggle-collapse(id) => { root.toggle-account-card(id); }
                         open-calendar => { root.open-mac-calendar-app(); }
-                        action(id) => {
-                            if (id == "outlook") { root.connect-microsoft(); }
-                            if (id == "google") { root.choose-google-account(); }
-                            if (id == "windows") { root.open-privacy-settings(); }
-                        }
-                        refresh(id) => { root.refresh-calendars(); }
-                        disconnect(id) => {
-                            if (id == "outlook") {
-                                root.disconnect-microsoft();
-                            } else if (id == "google") {
-                                root.disconnect-google();
-                            } else if (id == "windows") {
-                                root.toggle-legacy-windows();
-                            } else {
-                                root.remove-calendar-source(id);
-                            }
-                        }
+                        action(id) => { root.account-card-action(id); }
+                        secondary-action(id) => { root.account-card-secondary-action(id); }
+                        reconnect(id) => { root.reconnect-account(id); }
+                        bulk-toggle(id, all) => { root.bulk-toggle-account-sources(id, all); }
+                        disconnect(id) => { root.disconnect-account(id); }
                         toggle-source(id) => { root.toggle-calendar-source(id); }
                     }
                     if root.copy.no-selection-hint != "" : HorizontalLayout {
