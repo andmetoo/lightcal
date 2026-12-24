@@ -1719,6 +1719,11 @@ export component SettingsView inherits Rectangle {
     // Full day names, Monday first; `first-weekday` is a Monday-based index into them.
     in property <[MenuEntry]> first-weekday-entries;
     in property <int> first-weekday;
+    // The two choices are one sample time written on each clock.
+    in property <string> label-time-format-text;
+    in property <string> time-format-24-label;
+    in property <string> time-format-12-label;
+    in property <bool> twelve-hour;
     in property <bool> add-account-enabled;
     in property <bool> legacy-windows-enabled: false;
     in property <bool> connection-busy;
@@ -1809,6 +1814,7 @@ export component SettingsView inherits Rectangle {
     callback select-decoration(CalendarDecoration);
     callback select-date-size(CalendarDateSize);
     callback select-first-weekday-option(int);
+    callback select-time-format(bool);
     callback add-calendar-account();
     callback cancel-account-sign-in();
     callback reopen-sign-in-browser();
@@ -1980,6 +1986,7 @@ export component SettingsView inherits Rectangle {
         fade-duration: Motion.fade;
 
     // ===== Calendar tab =====
+    // Its rows are 38 px tall, so all eight fit without scrolling.
     if root.settings-tab == 0 : cal-tab := Rectangle {
         x: 0px;
         y: 0px;
@@ -2003,6 +2010,7 @@ export component SettingsView inherits Rectangle {
 
                 SettingsCard {
                     Row {
+                        row-height: 38px;
                         title: root.label-theme-text;
                         Centered {
                             Track {
@@ -2031,6 +2039,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                     Row {
+                        row-height: 38px;
                         title: root.label-date-size-text;
                         divider: false;
                         Centered {
@@ -2068,6 +2077,7 @@ export component SettingsView inherits Rectangle {
 
                 SettingsCard {
                     Row {
+                        row-height: 38px;
                         title: root.label-first-weekday-text;
                         Centered {
                             // Three columns, top to bottom: Monday-Wednesday,
@@ -2086,6 +2096,30 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                     Row {
+                        row-height: 38px;
+                        title: root.label-time-format-text;
+                        Centered {
+                            Track {
+                                has-slider: true;
+                                slider-x: root.twelve-hour ? tf1.x : tf0.x;
+                                slider-width: root.twelve-hour ? tf1.width : tf0.width;
+                                tf0 := Segment {
+                                    sliding: true;
+                                    label: root.time-format-24-label;
+                                    on: !root.twelve-hour;
+                                    clicked => { root.select-time-format(false); }
+                                }
+                                tf1 := Segment {
+                                    sliding: true;
+                                    label: root.time-format-12-label;
+                                    on: root.twelve-hour;
+                                    clicked => { root.select-time-format(true); }
+                                }
+                            }
+                        }
+                    }
+                    Row {
+                        row-height: 38px;
                         title: root.label-gray-weekdays-text;
                         Centered {
                             HorizontalLayout {
@@ -2101,6 +2135,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                     Row {
+                        row-height: 38px;
                         title: root.label-show-week-numbers-text;
                         Centered {
                             Switch {
@@ -2111,6 +2146,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                     Row {
+                        row-height: 38px;
                         title: root.label-show-event-dots-text;
                         Centered {
                             Switch {
@@ -2121,6 +2157,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                     Row {
+                        row-height: 38px;
                         title: root.label-decoration-text;
                         divider: false;
                         Centered {

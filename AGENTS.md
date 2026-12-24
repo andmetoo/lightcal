@@ -26,7 +26,7 @@
 
 - `crates/calendar-core/` — pure calendar arithmetic, month grids, agenda ordering/classification.
 - `crates/lightcal/ui/` — Slint views: `app.slint`, `theme.slint`, `controls.slint`, `types.slint`, `calendar.slint`, `settings.slint`, `editor.slint`, `koi.slint`, `garland.slint`, `thanks.slint`.
-- `crates/lightcal/src/` — `main.rs` (app loop, controller, CLI), `calendar_view.rs`, `i18n.rs` + `i18n/failures.rs`, `preferences.rs`, `local_events.rs`, `local_editor.rs`, `secure_store.rs`, `updater.rs`, `installer.rs`, `thanks.rs`, `morse.rs`, `hover_follow.rs`, `month_fade.rs`, `layout_shortcuts.rs`, `snapshot.rs`, `snapshot_render.rs`, `ui_tests.rs`.
+- `crates/lightcal/src/` — `main.rs` (app loop, controller, CLI), `calendar_view.rs`, `clock.rs` (12/24-hour formatting and parsing), `i18n.rs` + `i18n/failures.rs`, `preferences.rs`, `local_events.rs`, `local_editor.rs`, `secure_store.rs`, `updater.rs`, `installer.rs`, `thanks.rs`, `morse.rs`, `hover_follow.rs`, `month_fade.rs`, `layout_shortcuts.rs`, `snapshot.rs`, `snapshot_render.rs`, `ui_tests.rs`.
 - `crates/lightcal/src/calendars/` — Google Calendar, Microsoft Graph, private ICS, loopback OAuth sign-in.
 - `crates/lightcal/src/platform/` — `windows/` (Win32/WinRT tray, taskbar, shell, icon, AppointmentStore) and `macos/` (`mod.rs` + `native.m` AppKit/EventKit/Sparkle bridge).
 

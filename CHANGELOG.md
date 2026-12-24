@@ -2,6 +2,19 @@
 
 All notable changes to Lightcal starting with `1.4.0` are documented in this file. Earlier releases through `v1.3.4` are listed on [GitHub Releases](https://github.com/andmetoo/lightcal/releases).
 
+## [1.5.1] - 2026-12-24
+
+### Added
+
+- **12-hour time (`#99`):** **Settings › Calendar › Time format** switches between `14:30` and `2:30 PM`.
+  - It applies to event times, the last-refresh time, the time in the tray icon and the local event editor.
+  - AM and PM follow each language, such as `p. m.` in Spanish and `午後` in Japanese.
+  - 24-hour time stays the default.
+
+### Changed
+
+- Rows in **Settings › Calendar** are 2 px shorter, so the tab still fits without scrolling.
+
 ## [1.5.0] - 2026-12-22
 
 ### Added

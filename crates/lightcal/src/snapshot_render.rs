@@ -3,10 +3,10 @@
 use crate::{AppController, AppWindow};
 use crate::{ShortcutManager, StartupManager};
 use calendar_core::{CalendarOccurrence, CalendarState, LocalDate, Weekday};
-use lightcal::platform::windows::render_squircle_icon_rgba_64;
+use lightcal::platform::windows::{render_squircle_icon_generic, render_squircle_icon_rgba_64};
 use lightcal::platform::ProviderSnapshot;
 use lightcal::preferences::{
-    DateSize, LocaleCode, Preferences, PreferencesStore, ThemePreference, TrayIconMode,
+    DateSize, LocaleCode, Preferences, PreferencesStore, ThemePreference, TimeFormat, TrayIconMode,
 };
 use lightcal::snapshot::{
     record_snapshot_rendered, snapshot_matches_filter, write_rgba_png, HeadlessPlatform,
@@ -175,6 +175,19 @@ pub fn render_snapshots_to_dir(out_dir: &Path) -> std::io::Result<()> {
             29,
             Weekday::Thursday,
             (22, 1),
+            true,
+        )
+    })?;
+
+    write_icon("13-icon-colored-time-12h-64.png", || {
+        render_squircle_icon_generic(
+            64,
+            TrayIconMode::TimeAndDate,
+            false,
+            29,
+            Weekday::Thursday,
+            (22, 1),
+            TimeFormat::H12,
             true,
         )
     })?;
@@ -855,7 +868,7 @@ fn render_local_event_boards(
         title: String::new(),
         start: "18:00".into(),
         end: "17:30".into(),
-        ..EditorFields::blank()
+        ..EditorFields::blank(LocaleCode::En, TimeFormat::H24)
     };
     for locale in [LocaleCode::En, LocaleCode::De] {
         ctrl.prefs.set_locale(locale);
@@ -865,6 +878,23 @@ fn render_local_event_boards(
         shot(ctrl, &format!("editor-invalid-{}", locale.as_str()))?;
         ctrl.cancel_editor();
     }
+    ctrl.prefs.set_locale(LocaleCode::En);
+
+    // The same editor on the 12-hour clock, and its hint for a time without AM or PM.
+    ctrl.prefs.time_format = TimeFormat::H12;
+    for locale in LocaleCode::ALL {
+        ctrl.prefs.set_locale(locale);
+        let mut fields = ctrl.open_new_editor().expect("editable");
+        fields.title = "Team dinner".into();
+        fields.write(ui);
+        shot(ctrl, &format!("editor-12h-{}", locale.as_str()))?;
+        fields.start = "9:30".into();
+        fields.write(ui);
+        ctrl.save_editor(&fields);
+        shot(ctrl, &format!("editor-12h-invalid-{}", locale.as_str()))?;
+        ctrl.cancel_editor();
+    }
+    ctrl.prefs.time_format = TimeFormat::H24;
     ctrl.prefs.set_locale(LocaleCode::En);
 
     // Unavailable: the red strip, and the panel in place of the editor.
@@ -967,6 +997,32 @@ fn render_calendar_boards(
     ctrl.prefs.show_week_numbers = false;
     shot(ctrl, "today-no-weeks-light")?;
     ctrl.prefs.show_week_numbers = true;
+
+    // The 12-hour clock: shared and separate AM/PM markers in every language, and details.
+    ctrl.prefs.time_format = TimeFormat::H12;
+    let saved_occurrences = ctrl.provider.occurrences.clone();
+    for locale in LocaleCode::ALL {
+        ctrl.prefs.set_locale(locale);
+        shot(ctrl, &format!("12h-{}-light", locale.as_str()))?;
+        // A range over noon needs both markers, the widest case.
+        for event in &mut ctrl.provider.occurrences {
+            if event.start_date == today
+                && event.start_minutes == Some(calendar_core::local_minutes(today, 600))
+            {
+                event.end_minutes = Some(calendar_core::local_minutes(today, 12 * 60 + 30));
+            }
+        }
+        shot(ctrl, &format!("12h-noon-{}-light", locale.as_str()))?;
+        ctrl.provider.occurrences.clone_from(&saved_occurrences);
+    }
+    ctrl.prefs.set_locale(LocaleCode::En);
+    ctrl.prefs.theme = ThemePreference::Dark;
+    let key = ctrl.agenda_key_at(1);
+    ctrl.toggle_agenda_event(&key);
+    shot(ctrl, "12h-detail-dark")?;
+    ctrl.agenda.expanded = None;
+    ctrl.prefs.theme = ThemePreference::Light;
+    ctrl.prefs.time_format = TimeFormat::H24;
 
     // Any day can start the week: a Saturday-first grid.
     let first_weekday = ctrl.prefs.first_weekday;
@@ -1581,6 +1637,13 @@ fn render_settings_snapshots(
     shot(ctrl, "about-offline")?;
     ctrl.update_state = UpdateCheckState::RateLimited;
     shot(ctrl, "about-error")?;
+
+    // Time format on the 12-hour clock.
+    reset(ctrl);
+    ctrl.settings_tab = 0;
+    ctrl.prefs.time_format = TimeFormat::H12;
+    shot(ctrl, "calendar-12h")?;
+    ctrl.prefs.time_format = TimeFormat::H24;
 
     // The end of the Calendar tab, below the fold, with Koi selected: its label in every
     // language next to the decoration track.

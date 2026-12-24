@@ -8,13 +8,21 @@
 use crate::calendar_view::EventKey;
 use crate::{AppController, AppWindow, LocalEditorText};
 use calendar_core::LocalDate;
+use lightcal::clock::{format_clock, parse_end, parse_start};
 use lightcal::i18n::{format_date_line, local_count_text, local_event_text, LocalEventText};
 use lightcal::local_events::{
     Access, EditError, EventDraft, InvalidEvent, LocalEvent, Notice, Timing, END_OF_DAY,
     MAX_EVENTS, MAX_LOCATION_CHARS, MAX_NOTE_CHARS, MAX_TITLE_CHARS, SOURCE_ID,
 };
+use lightcal::preferences::{LocaleCode, TimeFormat};
 use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
+
+/// 09:00 and 10:00, the times a new event starts with.
+const DEFAULT_START: u16 = 9 * 60;
+const DEFAULT_END: u16 = 10 * 60;
+/// 10:00 PM: two hour digits and the wider marker, in every language.
+const WIDEST_TIME: u16 = 22 * 60;
 
 /// What the editor fields hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,29 +37,49 @@ pub(crate) struct EditorFields {
 
 impl EditorFields {
     /// A new event: timed, 09:00–10:00, as on the design board.
-    pub(crate) fn blank() -> Self {
+    pub(crate) fn blank(locale: LocaleCode, format: TimeFormat) -> Self {
         Self {
             title: String::new(),
             all_day: false,
-            start: "09:00".into(),
-            end: "10:00".into(),
+            start: format_clock(locale, format, DEFAULT_START),
+            end: format_clock(locale, format, DEFAULT_END),
             location: String::new(),
             note: String::new(),
         }
     }
 
-    fn from_event(event: &LocalEvent) -> Self {
+    fn from_event(event: &LocalEvent, locale: LocaleCode, format: TimeFormat) -> Self {
         let (all_day, start, end) = match event.timing {
-            Timing::AllDay => (true, "09:00".to_string(), "10:00".to_string()),
-            Timing::Timed { start, end } => (false, clock(start), clock(end)),
+            Timing::AllDay => (true, DEFAULT_START, DEFAULT_END),
+            Timing::Timed { start, end } => (false, start, end),
         };
         Self {
             title: event.title.clone(),
             all_day,
-            start,
-            end,
+            start: format_clock(locale, format, start),
+            end: format_clock(locale, format, end),
             location: event.location.clone().unwrap_or_default(),
             note: event.note.clone().unwrap_or_default(),
+        }
+    }
+
+    /// Rewrites the times after the time format or language changed under an open editor.
+    /// A time that cannot be read, or that its field does not allow (a start of 24:00, an
+    /// end of 00:00), stays as typed: rewritten as 12:00 AM it would become a valid time.
+    pub(crate) fn change_format(
+        &mut self,
+        from_locale: LocaleCode,
+        to_locale: LocaleCode,
+        from: TimeFormat,
+        to: TimeFormat,
+    ) {
+        if let Some(start) =
+            parse_start(from_locale, from, &self.start).filter(|&start| start < END_OF_DAY)
+        {
+            self.start = format_clock(to_locale, to, start);
+        }
+        if let Some(end) = parse_end(from_locale, from, &self.end).filter(|&end| end > 0) {
+            self.end = format_clock(to_locale, to, end);
         }
     }
 
@@ -74,29 +102,6 @@ impl EditorFields {
         ui.set_editor_location(self.location.as_str().into());
         ui.set_editor_note(self.note.as_str().into());
     }
-}
-
-/// `HH:MM`; minute 1440 is `24:00`.
-fn clock(minutes: u16) -> String {
-    format!("{:02}:{:02}", minutes / 60, minutes % 60)
-}
-
-/// A 24-hour `H:MM` or `HH:MM` time as minutes after midnight, `24:00` included.
-pub(crate) fn parse_time(text: &str) -> Option<u16> {
-    let (hours, minutes) = text.trim().split_once(':')?;
-    if hours.is_empty()
-        || hours.len() > 2
-        || minutes.len() != 2
-        || !hours
-            .bytes()
-            .chain(minutes.bytes())
-            .all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let (hours, minutes): (u16, u16) = (hours.parse().ok()?, minutes.parse().ok()?);
-    let total = hours * 60 + minutes;
-    (minutes < 60 && total <= END_OF_DAY).then_some(total)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +132,11 @@ impl EditorErrors {
 }
 
 /// The timing the fields describe, or what is wrong with them.
-pub(crate) fn validate(fields: &EditorFields) -> Result<Timing, EditorErrors> {
+pub(crate) fn validate(
+    fields: &EditorFields,
+    locale: LocaleCode,
+    format: TimeFormat,
+) -> Result<Timing, EditorErrors> {
     let mut errors = EditorErrors {
         title: clipped(&fields.title, MAX_TITLE_CHARS).trim().is_empty(),
         ..EditorErrors::default()
@@ -135,7 +144,10 @@ pub(crate) fn validate(fields: &EditorFields) -> Result<Timing, EditorErrors> {
     let timing = if fields.all_day {
         Some(Timing::AllDay)
     } else {
-        match (parse_time(&fields.start), parse_time(&fields.end)) {
+        match (
+            parse_start(locale, format, &fields.start),
+            parse_end(locale, format, &fields.end),
+        ) {
             (Some(start), Some(end)) if start < END_OF_DAY && end > 0 => {
                 if end > start {
                     Some(Timing::Timed { start, end })
@@ -178,6 +190,31 @@ fn clipped(text: &str, max_chars: usize) -> String {
 pub(crate) struct EditorState {
     pub(crate) editing: Option<String>,
     pub(crate) errors: EditorErrors,
+}
+
+impl EditorState {
+    /// Re-checks a shown time error after the time format or language changed, so an input
+    /// that is now valid stops showing a stale error.
+    pub(crate) fn refresh_time_error(
+        &mut self,
+        fields: &EditorFields,
+        locale: LocaleCode,
+        format: TimeFormat,
+    ) {
+        if self.errors.time.is_none() {
+            return;
+        }
+        match validate(fields, locale, format) {
+            Ok(_) => {
+                self.errors.time = None;
+                self.errors.start_invalid = false;
+            }
+            Err(errors) => {
+                self.errors.time = errors.time;
+                self.errors.start_invalid = errors.start_invalid;
+            }
+        }
+    }
 }
 
 /// Start over in Settings › Accounts.
@@ -232,7 +269,10 @@ impl AppController {
             editing: None,
             errors: EditorErrors::default(),
         });
-        Some(EditorFields::blank())
+        Some(EditorFields::blank(
+            self.prefs.locale(),
+            self.prefs.time_format,
+        ))
     }
 
     /// Opens the editor for the local event in the agenda row `row_key`.
@@ -244,7 +284,7 @@ impl AppController {
             return None;
         }
         let event = self.local.events().iter().find(|event| event.id == id)?;
-        let fields = EditorFields::from_event(event);
+        let fields = EditorFields::from_event(event, self.prefs.locale(), self.prefs.time_format);
         self.agenda.confirm_delete = None;
         self.editor_panel = None;
         self.editor = Some(EditorState {
@@ -268,7 +308,7 @@ impl AppController {
         let Some(editor) = self.editor.as_mut() else {
             return false;
         };
-        let timing = match validate(fields) {
+        let timing = match validate(fields, self.prefs.locale(), self.prefs.time_format) {
             Ok(timing) => timing,
             Err(errors) => {
                 editor.errors = errors;
@@ -460,6 +500,9 @@ impl AppController {
         ui.set_editor_title_error(if errors.title { text.err_title } else { "" }.into());
         ui.set_editor_time_error(
             match errors.time {
+                Some(TimeError::Format) if self.prefs.time_format == TimeFormat::H12 => {
+                    text.err_time_format_12
+                }
                 Some(TimeError::Format) => text.err_time_format,
                 Some(TimeError::Order) => text.err_time_order,
                 None => "",
@@ -477,6 +520,13 @@ impl AppController {
             }
             .into(),
         );
+        let format = self.prefs.time_format;
+        ui.set_editor_start_example(format_clock(locale, format, DEFAULT_START).into());
+        ui.set_editor_end_example(format_clock(locale, format, DEFAULT_END).into());
+        ui.set_editor_time_ruler(match format {
+            TimeFormat::H24 => Default::default(),
+            TimeFormat::H12 => format_clock(locale, format, WIDEST_TIME).into(),
+        });
         ui.set_editor_date(editor_date(locale, self.cal_state.selected_date).into());
 
         let panel = self.editor_panel.filter(|_| editor.is_none());
@@ -682,17 +732,7 @@ mod tests {
             title: title.into(),
             start: start.into(),
             end: end.into(),
-            ..EditorFields::blank()
-        }
-    }
-
-    #[test]
-    fn times_are_24_hour_with_24_00_allowed() {
-        assert_eq!(parse_time("09:30"), Some(570));
-        assert_eq!(parse_time(" 9:05 "), Some(545));
-        assert_eq!(parse_time("24:00"), Some(1440));
-        for bad in ["24:01", "9", "9:5", "12:60", "ab:cd", "", "-1:00", "123:00"] {
-            assert_eq!(parse_time(bad), None, "{bad}");
+            ..EditorFields::blank(LocaleCode::En, TimeFormat::H24)
         }
     }
 
@@ -705,44 +745,70 @@ mod tests {
         );
         // A title consisting only of control characters is rejected by `validate` as empty.
         assert!(
-            validate(&fields("\u{007f}\u{001b} ", "09:00", "10:00"))
-                .unwrap_err()
-                .title
+            validate(
+                &fields("\u{007f}\u{001b} ", "09:00", "10:00"),
+                LocaleCode::En,
+                TimeFormat::H24
+            )
+            .unwrap_err()
+            .title
         );
     }
 
     #[test]
     fn validation_reports_each_problem() {
         assert_eq!(
-            validate(&fields("Dentist", "09:00", "10:00")),
+            validate(
+                &fields("Dentist", "09:00", "10:00"),
+                LocaleCode::En,
+                TimeFormat::H24
+            ),
             Ok(Timing::Timed {
                 start: 540,
                 end: 600
             })
         );
         assert_eq!(
-            validate(&fields("Night shift", "16:00", "24:00")),
+            validate(
+                &fields("Night shift", "16:00", "24:00"),
+                LocaleCode::En,
+                TimeFormat::H24
+            ),
             Ok(Timing::Timed {
                 start: 960,
                 end: 1440
             })
         );
-        let both = validate(&fields("  ", "18:00", "17:30")).unwrap_err();
+        let both = validate(
+            &fields("  ", "18:00", "17:30"),
+            LocaleCode::En,
+            TimeFormat::H24,
+        )
+        .unwrap_err();
         assert!(both.title);
         assert_eq!(both.time, Some(TimeError::Order));
-        let format = validate(&fields("x", "24:00", "10:00")).unwrap_err();
+        let format = validate(
+            &fields("x", "24:00", "10:00"),
+            LocaleCode::En,
+            TimeFormat::H24,
+        )
+        .unwrap_err();
         assert_eq!(format.time, Some(TimeError::Format));
         assert!(
             format.start_invalid,
             "a start of 24:00 is the start's fault"
         );
-        let end_only = validate(&fields("x", "09:00", "9")).unwrap_err();
+        let end_only =
+            validate(&fields("x", "09:00", "9"), LocaleCode::En, TimeFormat::H24).unwrap_err();
         assert!(!end_only.start_invalid);
         let all_day = EditorFields {
             all_day: true,
             ..fields("Birthday", "nonsense", "")
         };
-        assert_eq!(validate(&all_day), Ok(Timing::AllDay));
+        assert_eq!(
+            validate(&all_day, LocaleCode::En, TimeFormat::H24),
+            Ok(Timing::AllDay)
+        );
     }
 
     #[test]
@@ -759,13 +825,56 @@ mod tests {
             Some("Badge\nCall Ana"),
         )
         .unwrap();
-        let fields = EditorFields::from_event(&event);
+        let fields = EditorFields::from_event(&event, LocaleCode::En, TimeFormat::H24);
         assert_eq!(
             (fields.start.as_str(), fields.end.as_str()),
             ("16:00", "24:00")
         );
         assert_eq!(fields.note, "Badge\nCall Ana");
-        assert_eq!(validate(&fields), Ok(event.timing));
+        // The same event on the 12-hour clock ends at 12:00 AM and saves unchanged.
+        let mut twelve = EditorFields::from_event(&event, LocaleCode::En, TimeFormat::H12);
+        assert_eq!(
+            (twelve.start.as_str(), twelve.end.as_str()),
+            ("4:00\u{a0}PM", "12:00\u{a0}AM")
+        );
+        assert_eq!(
+            validate(&twelve, LocaleCode::En, TimeFormat::H12),
+            Ok(event.timing)
+        );
+        // Changing the format under an open editor keeps the times, and a time that
+        // cannot be read stays as typed.
+        twelve.change_format(
+            LocaleCode::En,
+            LocaleCode::En,
+            TimeFormat::H12,
+            TimeFormat::H24,
+        );
+        assert_eq!(twelve, fields);
+        twelve.start = "soon".into();
+        twelve.change_format(
+            LocaleCode::En,
+            LocaleCode::En,
+            TimeFormat::H24,
+            TimeFormat::H12,
+        );
+        assert_eq!(twelve.start, "soon");
+        // Times the fields do not allow stay invalid in the other format.
+        for (start, end) in [("24:00", "24:00"), ("09:00", "00:00")] {
+            let mut invalid = super::tests::fields("x", start, end);
+            assert!(validate(&invalid, LocaleCode::En, TimeFormat::H24).is_err());
+            invalid.change_format(
+                LocaleCode::En,
+                LocaleCode::En,
+                TimeFormat::H24,
+                TimeFormat::H12,
+            );
+            let errors = validate(&invalid, LocaleCode::En, TimeFormat::H12).unwrap_err();
+            assert_eq!(errors.time, Some(TimeError::Format), "{start}–{end}");
+        }
+        assert_eq!(
+            validate(&fields, LocaleCode::En, TimeFormat::H24),
+            Ok(event.timing)
+        );
     }
 }
 

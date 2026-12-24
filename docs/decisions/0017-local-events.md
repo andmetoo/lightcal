@@ -78,7 +78,8 @@ What the code already offers:
   `ui/app.slint` hides the popup on Escape today, so it gains an
   `editor-open` guard, like the existing account-dialog guard, that sends
   Escape to the editor instead. Times are 24-hour `HH:MM`, the format the
-  agenda already shows in every language.
+  agenda already shows in every language. (Since December 24, 2026 they follow
+  the **Time format** setting; see [features](../features.md).)
 - **Editing.** A local event's expanded agenda row shows **Edit** and
   **Delete** in place of **Open**, next to **Copy**. Delete asks for
   confirmation in the row (**Delete event?** · **Delete** · **Cancel**).

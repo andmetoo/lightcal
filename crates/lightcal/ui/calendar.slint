@@ -273,10 +273,11 @@ component EventDetails inherits FadeIn {
     }
 }
 
-// One timed agenda row: 3×15 bar, 78 px time range, title, badge.
+// One timed agenda row: 3×15 bar, time range (78 px, wider for 12-hour times), title, badge.
 component AgendaRow inherits Rectangle {
     in property <AgendaEventItem> event;
     in property <string> now-label;
+    in property <length> time-width: 78px;
     callback clicked();
 
     height: 29px;
@@ -313,7 +314,7 @@ component AgendaRow inherits Rectangle {
             }
         }
         Text {
-            width: 78px;
+            width: root.time-width;
             text: root.event.time-label;
             font-size: Theme.type-caption;
             font-weight: Theme.weight-medium;
@@ -511,6 +512,12 @@ export component CalendarView inherits Rectangle {
     in property <bool> editor-start-invalid: false;
     in property <string> editor-limit-error;
     in property <string> editor-date;
+    in property <string> editor-start-example;
+    in property <string> editor-end-example;
+    in property <string> editor-time-ruler;
+    // The day's longest 12-hour time range, which sets the time column's width; empty
+    // for 24-hour times.
+    in property <string> agenda-time-ruler;
     in property <bool> panel-open: false;
     in property <string> panel-title;
     in property <string> panel-message;
@@ -551,6 +558,13 @@ export component CalendarView inherits Rectangle {
     property <length> grid-lead: root.show-week-numbers ? 26px : 0px;
     property <length> grid-col-width: (root.content-width - self.grid-lead) / 7;
     property <length> day-font: Theme.day-font(root.date-size);
+    time-ruler := Text {
+        visible: false;
+        text: root.agenda-time-ruler;
+        font-size: Theme.type-caption;
+        font-weight: Theme.weight-medium;
+        accessible-role: none;
+    }
     property <length> tile-height: Theme.day-tile-height(root.date-size);
     property <length> row-height: Theme.week-row-height(root.date-size);
     // Centre of a plain (not Today) day number within its row; see the pill below.
@@ -1080,6 +1094,9 @@ export component CalendarView inherits Rectangle {
             start-invalid: root.editor-start-invalid;
             limit-error: root.editor-limit-error;
             date-text: root.editor-date;
+            start-example: root.editor-start-example;
+            end-example: root.editor-end-example;
+            time-ruler: root.editor-time-ruler;
             save => { root.save-editor(); }
             cancel => { root.cancel-editor(); }
             toggle-all-day => { root.toggle-editor-all-day(); }
@@ -1286,6 +1303,7 @@ export component CalendarView inherits Rectangle {
 
                     VerticalLayout {
                         AgendaRow {
+                            time-width: min(176px, max(78px, time-ruler.preferred-width + 2px));
                             event: ev;
                             now-label: root.now-label;
                             clicked => { root.toggle-event(ev.key); }

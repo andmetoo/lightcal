@@ -52,6 +52,16 @@ pub enum DateSize {
     Larger,
 }
 
+/// The clock that times are shown and typed in (Settings › Calendar › Time format).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeFormat {
+    #[default]
+    #[serde(rename = "24h")]
+    H24,
+    #[serde(rename = "12h")]
+    H12,
+}
+
 /// Calendar background/header decoration (mutually exclusive; ADR 0013 & ADR 0020).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,6 +115,16 @@ where
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::String(value) => DateSize::from_str_lossy(&value),
         _ => DateSize::default(),
+    })
+}
+
+fn lenient_time_format<'de, D>(deserializer: D) -> Result<TimeFormat, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(value) => TimeFormat::from_str_lossy(&value),
+        _ => TimeFormat::default(),
     })
 }
 
@@ -208,6 +228,27 @@ impl DateSize {
             "large" => Self::Large,
             "larger" => Self::Larger,
             _ => Self::Standard,
+        }
+    }
+}
+
+impl TimeFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::H24 => "24h",
+            Self::H12 => "12h",
+        }
+    }
+
+    /// True when `value` is a name this build understands (case-insensitive).
+    fn recognises(value: &str) -> bool {
+        matches!(value.trim().to_ascii_lowercase().as_str(), "24h" | "12h")
+    }
+
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "12h" => Self::H12,
+            _ => Self::H24,
         }
     }
 }
@@ -408,6 +449,8 @@ pub struct Preferences {
     pub decoration: CalendarDecoration,
     #[serde(deserialize_with = "lenient_date_size")]
     pub date_size: DateSize,
+    #[serde(deserialize_with = "lenient_time_format")]
+    pub time_format: TimeFormat,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     #[serde(skip, default = "default_microsoft_client_id")]
@@ -452,6 +495,7 @@ impl Default for Preferences {
             show_koi: false,
             decoration: CalendarDecoration::None,
             date_size: DateSize::Standard,
+            time_format: TimeFormat::H24,
             auto_check_updates: true,
             microsoft_client_id: default_microsoft_client_id(),
             google_client_id: default_google_client_id(),
@@ -575,6 +619,7 @@ fn is_benign_normalization(
         "tray_icon_mode" => raw.as_str().is_some_and(TrayIconMode::recognises),
         "decoration" => raw.as_str().is_some_and(CalendarDecoration::recognises),
         "date_size" => raw.as_str().is_some_and(DateSize::recognises),
+        "time_format" => raw.as_str().is_some_and(TimeFormat::recognises),
         "selected_calendar_ids" => match (raw.as_array(), canonical.as_array()) {
             (Some(raw), Some(canonical)) => {
                 let raw_migrated: BTreeSet<String> = raw
@@ -1359,6 +1404,30 @@ LIGHTCAL_GOOGLE_CLIENT_SECRET=\"desktop-secret\"
         assert!(!loaded.preferences.show_event_dots);
         assert!(loaded.preferences.highlight_current_month);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn time_format_defaults_to_24_hours_and_round_trips() {
+        for format in [TimeFormat::H24, TimeFormat::H12] {
+            assert_eq!(TimeFormat::from_str_lossy(format.as_str()), format);
+        }
+        let load = |json: &str| {
+            let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+            let parsed: Preferences = serde_json::from_value(raw.clone()).unwrap();
+            let reset = deviations(&raw, &parsed).fallback_values;
+            (parsed.time_format, reset)
+        };
+        // Files from before the setting keep the 24-hour clock.
+        assert_eq!(load(r#"{"schema_version": 1}"#), (TimeFormat::H24, false));
+        assert_eq!(load(r#"{"time_format": "12H"}"#), (TimeFormat::H12, false));
+        assert_eq!(load(r#"{"time_format": "beats"}"#), (TimeFormat::H24, true));
+        assert_eq!(load(r#"{"time_format": 12}"#), (TimeFormat::H24, true));
+        let saved = serde_json::to_value(Preferences {
+            time_format: TimeFormat::H12,
+            ..Preferences::default()
+        })
+        .unwrap();
+        assert_eq!(saved["time_format"], "12h");
     }
 
     #[test]

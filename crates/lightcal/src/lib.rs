@@ -2,6 +2,7 @@
 //! and platform adapters.
 
 pub mod calendars;
+pub mod clock;
 pub mod i18n;
 pub mod installer;
 pub mod layout_shortcuts;

@@ -28,6 +28,7 @@ crates/
       main.rs             # Event loop, controller, CLI (--render-snapshots, --scale, --filter)
       calendar_view.rs    # Formats popup header, shaded bands, and agenda for Slint
       calendars/          # Google Calendar, Microsoft Graph, private ICS, loopback OAuth sign-in
+      clock.rs            # 12- and 24-hour time formatting and parsing
       i18n.rs             # Bundled 10-language UI catalogs (+ i18n/failures.rs)
       preferences.rs      # Versioned JSON preferences with atomic writes and recovery
       local_events.rs     # Crash-safe local-events.json store and background writer (Windows)
