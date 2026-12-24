@@ -1191,9 +1191,13 @@ fn wire_time_format(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
         c.persist();
         if let Some(w) = ui_weak.upgrade() {
             if c.editor.is_some() {
+                let locale = c.prefs.locale();
                 let mut fields = local_editor::EditorFields::read(&w);
-                fields.change_format(c.prefs.locale(), previous, format);
+                fields.change_format(locale, locale, previous, format);
                 fields.write(&w);
+                if let Some(editor) = c.editor.as_mut() {
+                    editor.refresh_time_error(&fields, locale, format);
+                }
             }
             c.sync_to_ui(&w);
         }
@@ -1207,11 +1211,20 @@ fn wire_language(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
     ui.on_select_language(move |code| {
         let mut c = ctrl.borrow_mut();
         let loc = LocaleCode::from_code_or_default(code.as_str());
+        let previous = c.prefs.locale();
         c.prefs.set_locale(loc);
         // The local calendar's name is translated.
         c.refresh_local_view();
         c.persist();
         if let Some(w) = ui_weak.upgrade() {
+            if previous != loc && c.editor.is_some() && c.prefs.time_format == TimeFormat::H12 {
+                let mut fields = local_editor::EditorFields::read(&w);
+                fields.change_format(previous, loc, TimeFormat::H12, TimeFormat::H12);
+                fields.write(&w);
+                if let Some(editor) = c.editor.as_mut() {
+                    editor.refresh_time_error(&fields, loc, TimeFormat::H12);
+                }
+            }
             c.sync_to_ui(&w);
         }
     });
@@ -6947,6 +6960,21 @@ mod tests {
         assert_ne!(
             key(date, Weekday::Monday, (9, 0)),
             key(time, Weekday::Monday, (9, 0))
+        );
+        let key_with = |mode, weekday, hour_min, format| {
+            IconInputs::new(mode, false, 3, weekday, hour_min, format, true)
+        };
+        assert_eq!(
+            key_with(date, Weekday::Monday, (9, 0), TimeFormat::H24),
+            key_with(date, Weekday::Monday, (9, 0), TimeFormat::H12)
+        );
+        assert_eq!(
+            key_with(weekday, Weekday::Monday, (9, 0), TimeFormat::H24),
+            key_with(weekday, Weekday::Monday, (9, 0), TimeFormat::H12)
+        );
+        assert_ne!(
+            key_with(time, Weekday::Monday, (9, 0), TimeFormat::H24),
+            key_with(time, Weekday::Monday, (9, 0), TimeFormat::H12)
         );
     }
 

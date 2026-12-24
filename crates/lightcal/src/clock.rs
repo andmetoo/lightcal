@@ -90,9 +90,11 @@ pub fn format_clock_range(
     )
 }
 
-/// `H:MM` or `HH:MM` on the 24-hour clock, `24:00` included.
+/// `H:MM` or `HH:MM` on the 24-hour clock, `24:00` included. Accepts full-width digits
+/// and colons, which Japanese and Chinese input methods type.
 fn parse_24(text: &str) -> Option<u16> {
-    let (hours, minutes) = digits(text)?;
+    let normalized: String = text.trim().chars().map(to_half_width).collect();
+    let (hours, minutes) = digits(&normalized)?;
     let total = hours * 60 + minutes;
     (total <= END_OF_DAY).then_some(total)
 }
@@ -133,30 +135,47 @@ fn to_half_width(c: char) -> char {
     }
 }
 
+/// Unmarked times that could be either AM or PM: 1:00–12:59 in general, plus 0:00–0:59
+/// in Japanese, where noon is 午後0:00 and midnight is 午前0:00.
+const fn is_ambiguous_unmarked(locale: LocaleCode, total: u16) -> bool {
+    let start = if matches!(locale, LocaleCode::Ja) {
+        0
+    } else {
+        60
+    };
+    total >= start && total < NOON + 60
+}
+
 /// A 12-hour input as minutes after midnight, and whether it had a marker: "2:30 PM",
 /// "2:30pm", "2 p. m." or "午後2:30". A time without a marker is read only when it cannot be
-/// mistaken: "14:30" and "0:30", but not "2:30".
-fn parse_12(text: &str) -> Option<(u16, bool)> {
+/// mistaken: "14:30" (and "0:30" outside Japanese), never "2:30".
+fn parse_12(locale: LocaleCode, text: &str) -> Option<(u16, bool)> {
     let text: String = text
         .chars()
         .map(to_half_width)
         .flat_map(char::to_lowercase)
         .collect();
     // The time runs from the first digit to the last. Dots and spaces are dropped only
-    // around it: inside, "1.2 PM" must not turn into 12 PM.
+    // within a marker on one side of the time: inside, "1.2 PM" must not turn into 12 PM,
+    // and split markers like "a 2:30 m" or stray dots like ".14:30." are rejected.
     let first = text.find(|c: char| c.is_ascii_digit())?;
     let last = text.rfind(|c: char| c.is_ascii_digit())?;
     let time = &text[first..=last];
-    let marker: String = text[..first]
-        .chars()
-        .chain(text[last + 1..].chars())
-        .filter(|c| !c.is_whitespace() && *c != '.')
-        .collect();
-    if marker.is_empty() {
+    let prefix = text[..first].trim();
+    let suffix = text[last + 1..].trim();
+    if !prefix.is_empty() && !suffix.is_empty() {
+        return None;
+    }
+    let raw_marker = if prefix.is_empty() { suffix } else { prefix };
+    if raw_marker.is_empty() {
         return parse_24(time)
-            .filter(|total| !(60..NOON + 60).contains(total))
+            .filter(|&total| !is_ambiguous_unmarked(locale, total))
             .map(|total| (total, false));
     }
+    let marker: String = raw_marker
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '.')
+        .collect();
     let pm = marker_is_pm(&marker)?;
     let (hours, minutes) = if time.contains(':') {
         digits(time)?
@@ -167,20 +186,20 @@ fn parse_12(text: &str) -> Option<(u16, bool)> {
 }
 
 /// A typed start time as minutes after midnight.
-pub fn parse_start(format: TimeFormat, text: &str) -> Option<u16> {
+pub fn parse_start(locale: LocaleCode, format: TimeFormat, text: &str) -> Option<u16> {
     match format {
-        TimeFormat::H24 => parse_24(text.trim()),
-        TimeFormat::H12 => parse_12(text).map(|(minutes, _)| minutes),
+        TimeFormat::H24 => parse_24(text),
+        TimeFormat::H12 => parse_12(locale, text).map(|(minutes, _)| minutes),
     }
 }
 
 /// A typed end time as minutes after midnight. The 12-hour clock has no `24:00`, so
 /// 12:00 AM is the midnight that ends the day; an unmarked `0:00` stays the one that
 /// starts it, as on the 24-hour clock.
-pub fn parse_end(format: TimeFormat, text: &str) -> Option<u16> {
+pub fn parse_end(locale: LocaleCode, format: TimeFormat, text: &str) -> Option<u16> {
     match format {
-        TimeFormat::H24 => parse_24(text.trim()),
-        TimeFormat::H12 => parse_12(text).map(|parsed| match parsed {
+        TimeFormat::H24 => parse_24(text),
+        TimeFormat::H12 => parse_12(locale, text).map(|parsed| match parsed {
             (0, true) => END_OF_DAY,
             (minutes, _) => minutes,
         }),
@@ -257,14 +276,15 @@ mod tests {
 
     #[test]
     fn twenty_four_hour_input_allows_24_00() {
-        assert_eq!(parse_start(H24, "09:30"), Some(570));
-        assert_eq!(parse_start(H24, " 9:05 "), Some(545));
-        assert_eq!(parse_end(H24, "24:00"), Some(1440));
-        assert_eq!(parse_end(H24, "00:00"), Some(0));
+        assert_eq!(parse_start(LocaleCode::En, H24, "09:30"), Some(570));
+        assert_eq!(parse_start(LocaleCode::En, H24, " 9:05 "), Some(545));
+        assert_eq!(parse_start(LocaleCode::Ja, H24, "１４：３０"), Some(870));
+        assert_eq!(parse_end(LocaleCode::En, H24, "24:00"), Some(1440));
+        assert_eq!(parse_end(LocaleCode::En, H24, "00:00"), Some(0));
         for bad in [
             "24:01", "9", "9:5", "12:60", "ab:cd", "", "-1:00", "123:00", "9:30 PM",
         ] {
-            assert_eq!(parse_start(H24, bad), None, "{bad}");
+            assert_eq!(parse_start(LocaleCode::En, H24, bad), None, "{bad}");
         }
     }
 
@@ -285,17 +305,42 @@ mod tests {
             ("14:30", 870),
             ("0:30", 30),
         ] {
-            assert_eq!(parse_start(H12, text), Some(expected), "{text}");
+            assert_eq!(
+                parse_start(LocaleCode::En, H12, text),
+                Some(expected),
+                "{text}"
+            );
         }
         for bad in [
-            "2:30", "12:30", "9", "13:00 PM", "2:60 PM", "PM", "", "AM 2 PM", "24:01", "1.2 PM",
-            "1 2 PM", "1.0 pm", "9.30 PM", "noon",
+            "2:30",
+            "12:30",
+            "9",
+            "13:00 PM",
+            "2:60 PM",
+            "PM",
+            "",
+            "AM 2 PM",
+            "a 2:30 m",
+            "午 2:30 後",
+            "14:30.",
+            ".14:30.",
+            "24:01",
+            "1.2 PM",
+            "1 2 PM",
+            "1.0 pm",
+            "9.30 PM",
+            "noon",
         ] {
-            assert_eq!(parse_start(H12, bad), None, "{bad}");
+            assert_eq!(parse_start(LocaleCode::En, H12, bad), None, "{bad}");
         }
-        assert_eq!(parse_end(H12, "12:00 AM"), Some(1440));
-        assert_eq!(parse_end(H12, "24:00"), Some(1440));
-        assert_eq!(parse_end(H12, "00:00"), Some(0));
+        // In Japanese, 0:30 without 午前/午後 is ambiguous (午前0:30 vs 午後0:30).
+        assert_eq!(parse_start(LocaleCode::Ja, H12, "0:30"), None);
+        assert_eq!(parse_start(LocaleCode::Ja, H12, "午前0:30"), Some(30));
+        assert_eq!(parse_start(LocaleCode::Ja, H12, "午後0:30"), Some(750));
+        assert_eq!(parse_start(LocaleCode::Ja, H12, "14:30"), Some(870));
+        assert_eq!(parse_end(LocaleCode::En, H12, "12:00 AM"), Some(1440));
+        assert_eq!(parse_end(LocaleCode::En, H12, "24:00"), Some(1440));
+        assert_eq!(parse_end(LocaleCode::En, H12, "00:00"), Some(0));
     }
 
     #[test]
@@ -304,10 +349,10 @@ mod tests {
             for format in [H24, H12] {
                 for minutes in 0..1440 {
                     let text = format_clock(locale, format, minutes);
-                    assert_eq!(parse_start(format, &text), Some(minutes), "{text}");
+                    assert_eq!(parse_start(locale, format, &text), Some(minutes), "{text}");
                 }
                 let end = format_clock(locale, format, 1440);
-                assert_eq!(parse_end(format, &end), Some(1440), "{end}");
+                assert_eq!(parse_end(locale, format, &end), Some(1440), "{end}");
             }
         }
     }

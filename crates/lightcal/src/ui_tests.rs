@@ -2408,11 +2408,38 @@ fn time_format_control_saves_the_choice_and_rewrites_every_time() {
     assert!(live.ends_with("AM") || live.ends_with("PM"), "{live}");
 
     window.draw_if_needed(|_| {});
+    // Switching language with the editor open in 12-hour mode rewrites its markers.
+    ui.invoke_select_language("ja".into());
+    assert_eq!(ui.get_editor_start(), "午後1:15");
+    assert_eq!(ui.get_editor_end(), "午前0:00");
+    ui.invoke_select_language("es".into());
+    assert_eq!(ui.get_editor_start(), "1:15\u{a0}p.\u{a0}m.");
+    assert_eq!(ui.get_editor_end(), "12:00\u{a0}a.\u{a0}m.");
+    ui.invoke_select_language("en".into());
+    assert_eq!(ui.get_editor_start(), "1:15\u{a0}PM");
+    assert_eq!(ui.get_editor_end(), "12:00\u{a0}AM");
+
+    window.draw_if_needed(|_| {});
     click_label(&ui, "14:30");
     assert!(!ui.get_twelve_hour());
     assert_eq!(load(), TimeFormat::H24);
     assert_eq!(ui.get_editor_start(), "13:15");
     assert_eq!(ui.get_editor_end(), "24:00");
+
+    // A format error that becomes valid after switching formats clears right away.
+    window.draw_if_needed(|_| {});
+    click_label(&ui, "2:30\u{a0}PM");
+    ui.set_editor_start("9:30".into());
+    let invalid = local_editor::EditorFields::read(&ui);
+    assert!(!ctrl.borrow_mut().save_editor(&invalid));
+    ctrl.borrow().sync_to_ui(&ui);
+    assert!(!ui.get_editor_time_error().is_empty());
+    window.draw_if_needed(|_| {});
+    click_label(&ui, "14:30");
+    assert!(!ui.get_twelve_hour());
+    assert_eq!(ui.get_editor_start(), "9:30");
+    assert_eq!(ui.get_editor_end(), "24:00");
+    assert!(ui.get_editor_time_error().is_empty());
     let saved = local_editor::EditorFields::read(&ui);
     assert!(ctrl.borrow_mut().save_editor(&saved));
     let _ = std::fs::remove_dir_all(dir);

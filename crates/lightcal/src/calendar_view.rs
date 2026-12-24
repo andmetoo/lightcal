@@ -390,7 +390,7 @@ impl AppController {
         let time_ruler = match format {
             TimeFormat::H24 => Default::default(),
             TimeFormat::H12 => {
-                widest_label(timed.iter().map(|item| item.time_label.as_str())).into()
+                widest_time_ruler(timed.iter().map(|item| item.time_label.as_str())).into()
             }
         };
         ui.set_agenda_time_ruler(time_ruler);
@@ -685,11 +685,16 @@ fn openable_link(event: &CalendarOccurrence) -> Option<&str> {
         .filter(|link| lightcal::updater::is_allowed_event_link(link))
 }
 
-/// The widest of `labels` when drawn, or "" without any.
-fn widest_label<'a>(labels: impl Iterator<Item = &'a str>) -> &'a str {
-    labels
+/// The widest of `labels` when drawn, with ASCII digits normalized to `0` so a narrower
+/// digit (`1`) never wins a tie and clips another row's time, or "" without any.
+fn widest_time_ruler<'a>(labels: impl Iterator<Item = &'a str>) -> String {
+    let widest = labels
         .max_by(|a, b| text_width(a).total_cmp(&text_width(b)))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    widest
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect()
 }
 
 /// Minutes after midnight of a local instant.
@@ -714,7 +719,7 @@ fn time_range(locale: LocaleCode, format: TimeFormat, event: &CalendarOccurrence
         ),
         Some((start, _)) => format_clock(locale, format, minute_of_day(start)),
         // Providers label the start as 24-hour "HH:MM".
-        None => parse_start(TimeFormat::H24, &event.time_label).map_or_else(
+        None => parse_start(locale, TimeFormat::H24, &event.time_label).map_or_else(
             || event.time_label.clone(),
             |start| format_clock(locale, format, start),
         ),
@@ -872,9 +877,17 @@ mod tests {
         // Same character count, but two Han markers are wider than one.
         let labels = ["午前9:00–午後1:00", "午後10:00–11:00"];
         assert_eq!(labels[0].chars().count(), labels[1].chars().count());
-        assert_eq!(widest_label(labels.into_iter()), labels[0]);
-        assert_eq!(widest_label(labels.into_iter().rev()), labels[0]);
-        assert_eq!(widest_label(std::iter::empty()), "");
+        assert_eq!(widest_time_ruler(labels.into_iter()), "午前0:00–午後0:00");
+        assert_eq!(
+            widest_time_ruler(labels.into_iter().rev()),
+            "午前0:00–午後0:00"
+        );
+        // On a tie, normalizing digits prevents a narrow `1` from shrinking the ruler.
+        assert_eq!(
+            widest_time_ruler(["8:30 AM–9:45 PM", "1:11 AM–1:11 PM"].into_iter()),
+            "0:00 AM–0:00 PM"
+        );
+        assert_eq!(widest_time_ruler(std::iter::empty()), "");
     }
 
     #[test]

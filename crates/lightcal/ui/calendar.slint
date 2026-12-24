@@ -1303,7 +1303,7 @@ export component CalendarView inherits Rectangle {
 
                     VerticalLayout {
                         AgendaRow {
-                            time-width: max(78px, time-ruler.preferred-width + 1px);
+                            time-width: min(176px, max(78px, time-ruler.preferred-width + 2px));
                             event: ev;
                             now-label: root.now-label;
                             clicked => { root.toggle-event(ev.key); }
