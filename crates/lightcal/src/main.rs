@@ -2,6 +2,7 @@
 
 use calendar_core::{is_winter_garland_season, CalendarState, LocalDate, Weekday};
 use chrono::{Datelike, Timelike};
+use lightcal::clock::format_clock;
 use lightcal::i18n::{
     catalog, format_active_calendars_heading, format_calendar_count, format_date_line,
     format_event_count, format_month_year, format_sync_status, format_update_status, weekday_short,
@@ -23,7 +24,7 @@ use lightcal::platform::windows::{icon::native_small_icon_size, render_squircle_
 use lightcal::platform::ProviderSnapshot;
 use lightcal::preferences::{
     CalendarDecoration as PrefCalendarDecoration, DateSize, LocaleCode, Preferences,
-    PreferencesStore, ThemePreference, TrayIconMode,
+    PreferencesStore, ThemePreference, TimeFormat, TrayIconMode,
 };
 mod accounts_ui;
 mod calendar_view;
@@ -1171,6 +1172,34 @@ fn wire_first_weekday(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
     });
 }
 
+/// Settings › Calendar › Time format. An editor left open behind Settings keeps its times,
+/// rewritten in the new format.
+fn wire_time_format(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
+    let ctrl = Rc::clone(ctrl);
+    let ui_weak = ui.as_weak();
+    ui.on_select_time_format(move |twelve_hour| {
+        let format = if twelve_hour {
+            TimeFormat::H12
+        } else {
+            TimeFormat::H24
+        };
+        let mut c = ctrl.borrow_mut();
+        let previous = std::mem::replace(&mut c.prefs.time_format, format);
+        if previous == format {
+            return;
+        }
+        c.persist();
+        if let Some(w) = ui_weak.upgrade() {
+            if c.editor.is_some() {
+                let mut fields = local_editor::EditorFields::read(&w);
+                fields.change_format(c.prefs.locale(), previous, format);
+                fields.write(&w);
+            }
+            c.sync_to_ui(&w);
+        }
+    });
+}
+
 /// The language select: its two-column menu lists every language.
 fn wire_language(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
     let ctrl = Rc::clone(ctrl);
@@ -1467,7 +1496,7 @@ impl AppController {
             )
             .into(),
         );
-        ui.set_live_time_text(format!("{:02}:{:02}", now.hour(), now.minute()).into());
+        ui.set_live_time_text(self.clock_text(&now).into());
         #[cfg(windows)]
         self.sync_icons(now);
 
@@ -1574,6 +1603,12 @@ impl AppController {
         ui.set_label_language_text(strings.label_language.into());
         ui.set_desc_language_text(strings.desc_language.into());
         ui.set_label_first_weekday_text(strings.label_first_weekday.into());
+        ui.set_label_time_format_text(strings.label_time_format.into());
+        // The choices are the same time on each clock, so they need no translation.
+        const SAMPLE: u16 = 14 * 60 + 30;
+        ui.set_time_format_24_label(format_clock(locale, TimeFormat::H24, SAMPLE).into());
+        ui.set_time_format_12_label(format_clock(locale, TimeFormat::H12, SAMPLE).into());
+        ui.set_twelve_hour(self.prefs.time_format == TimeFormat::H12);
         ui.set_label_show_week_numbers_text(strings.label_show_week_numbers.into());
         ui.set_desc_show_week_numbers_text(strings.desc_show_week_numbers.into());
         let startup = lightcal::i18n::startup_copy(locale);
@@ -2346,9 +2381,19 @@ impl AppController {
             self.cal_state.today.day,
             self.cal_state.today.weekday(),
             (now.hour() as u8, now.minute() as u8),
+            self.prefs.time_format,
             lightcal::platform::windows::icon::taskbar_prefers_dark_mode(resolve_dark_mode(
                 self.prefs.theme,
             )),
+        )
+    }
+
+    /// `at` as a clock time in the user's language and time format.
+    fn clock_text(&self, at: &chrono::DateTime<chrono::Local>) -> String {
+        format_clock(
+            self.prefs.locale(),
+            self.prefs.time_format,
+            (at.hour() * 60 + at.minute()) as u16,
         )
     }
 
@@ -2431,15 +2476,11 @@ impl AppController {
         let macos = ui.get_macos();
         let strings = catalog(locale);
         let now = chrono::Local::now();
-        let updated = self.last_refreshed.map(|at| {
-            updated_ago(
-                locale,
-                (now - at).num_minutes(),
-                &at.format("%H:%M").to_string(),
-            )
-        });
+        let updated = self
+            .last_refreshed
+            .map(|at| updated_ago(locale, (now - at).num_minutes(), &self.clock_text(&at)));
         let offline_text = match self.last_refreshed {
-            Some(at) => lightcal::i18n::offline_saved_at(locale, &at.format("%H:%M").to_string()),
+            Some(at) => lightcal::i18n::offline_saved_at(locale, &self.clock_text(&at)),
             None => st.offline_plain.to_string(),
         };
         let join = |parts: &[&str]| {
@@ -3297,6 +3338,7 @@ struct IconInputs {
     day: u8,
     weekday: Option<Weekday>,
     hour_min: Option<(u8, u8)>,
+    time_format: TimeFormat,
     dark_taskbar: bool,
     /// The shell's small-icon size, which follows the taskbar's DPI: the tray icon and the
     /// window's small icon.
@@ -3311,6 +3353,7 @@ impl IconInputs {
         day: u8,
         weekday: Weekday,
         hour_min: (u8, u8),
+        time_format: TimeFormat,
         dark_taskbar: bool,
     ) -> Self {
         Self {
@@ -3319,6 +3362,11 @@ impl IconInputs {
             day,
             weekday: (mode == TrayIconMode::WeekdayAndDate).then_some(weekday),
             hour_min: (mode == TrayIconMode::TimeAndDate).then_some(hour_min),
+            time_format: if mode == TrayIconMode::TimeAndDate {
+                time_format
+            } else {
+                TimeFormat::default()
+            },
             dark_taskbar,
             small_size: native_small_icon_size(),
         }
@@ -3333,6 +3381,7 @@ impl IconInputs {
                 self.day,
                 self.weekday.unwrap_or(Weekday::Monday),
                 self.hour_min.unwrap_or((0, 0)),
+                self.time_format,
                 self.dark_taskbar,
             ),
             size,
@@ -5468,6 +5517,7 @@ fn main() {
             today.day,
             today.weekday(),
             (now.hour() as u8, now.minute() as u8),
+            prefs.time_format,
             lightcal::platform::windows::icon::taskbar_prefers_dark_mode(resolve_dark_mode(
                 prefs.theme,
             )),
@@ -6270,6 +6320,7 @@ fn main() {
     }
 
     wire_first_weekday(&ui, &ctrl);
+    wire_time_format(&ui, &ctrl);
 
     {
         let ctrl = Rc::clone(&ctrl);
@@ -6850,6 +6901,7 @@ mod tests {
                 day,
                 Weekday::Monday,
                 (9, 0),
+                TimeFormat::H24,
                 true,
             )
         };
@@ -6870,8 +6922,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn window_icon_key_changes_only_with_what_the_mode_draws() {
-        let key =
-            |mode, weekday, hour_min| IconInputs::new(mode, false, 3, weekday, hour_min, true);
+        let key = |mode, weekday, hour_min| {
+            IconInputs::new(mode, false, 3, weekday, hour_min, TimeFormat::H24, true)
+        };
         let date = TrayIconMode::DateOnly;
         assert_eq!(
             key(date, Weekday::Monday, (9, 0)),

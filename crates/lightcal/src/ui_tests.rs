@@ -2111,6 +2111,7 @@ fn settings_window(
     let ctrl = Rc::new(RefCell::new(ctrl));
     wire_language(&ui, &ctrl);
     wire_first_weekday(&ui, &ctrl);
+    wire_time_format(&ui, &ctrl);
     wire_settings_navigation(&ui, &ctrl, |_, _| {});
     ui.show().unwrap();
     ctrl.borrow().sync_to_ui(&ui);
@@ -2378,6 +2379,43 @@ fn opening_a_menu_stops_shortcut_recording() {
     assert!(!recording());
     assert!(ui.get_settings_open());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn time_format_control_saves_the_choice_and_rewrites_every_time() {
+    let (ui, window, ctrl, dir) = settings_window(0, "time-format");
+    // An editor left open behind Settings.
+    let mut fields = ctrl.borrow_mut().open_new_editor().unwrap();
+    fields.title = "Dentist".into();
+    fields.start = "13:15".into();
+    fields.end = "24:00".into();
+    fields.write(&ui);
+
+    click_label(&ui, "2:30\u{a0}PM");
+    assert!(ui.get_twelve_hour());
+    let load = || {
+        PreferencesStore::new(dir.clone())
+            .load()
+            .preferences
+            .time_format
+    };
+    assert_eq!(load(), TimeFormat::H12);
+    assert_eq!(ui.get_editor_title(), "Dentist");
+    assert_eq!(ui.get_editor_start(), "1:15\u{a0}PM");
+    assert_eq!(ui.get_editor_end(), "12:00\u{a0}AM");
+    assert_eq!(ui.get_editor_start_example(), "9:00\u{a0}AM");
+    let live = ui.get_live_time_text();
+    assert!(live.ends_with("AM") || live.ends_with("PM"), "{live}");
+
+    window.draw_if_needed(|_| {});
+    click_label(&ui, "14:30");
+    assert!(!ui.get_twelve_hour());
+    assert_eq!(load(), TimeFormat::H24);
+    assert_eq!(ui.get_editor_start(), "13:15");
+    assert_eq!(ui.get_editor_end(), "24:00");
+    let saved = local_editor::EditorFields::read(&ui);
+    assert!(ctrl.borrow_mut().save_editor(&saved));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -3281,7 +3319,7 @@ fn saving_an_event_in_demo_mode_keeps_on_this_pc_selected() {
     ctrl.open_new_editor();
     let fields = local_editor::EditorFields {
         title: "Dentist".into(),
-        ..local_editor::EditorFields::blank()
+        ..local_editor::EditorFields::blank(LocaleCode::En, TimeFormat::H24)
     };
     assert!(ctrl.save_editor(&fields));
     assert!(

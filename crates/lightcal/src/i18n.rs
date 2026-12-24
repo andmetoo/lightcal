@@ -180,6 +180,7 @@ pub struct UiStrings {
     pub theme_light: &'static str,
     pub theme_dark: &'static str,
     pub label_first_weekday: &'static str,
+    pub label_time_format: &'static str,
     pub label_gray_weekdays: &'static str,
     pub desc_gray_weekdays: &'static str,
     pub label_show_weekday: &'static str,
@@ -294,6 +295,7 @@ const EN_STRINGS: UiStrings = UiStrings {
     theme_light: "Light",
     theme_dark: "Dark",
     label_first_weekday: "Week starts on",
+    label_time_format: "Time format",
     label_gray_weekdays: "Shaded days",
     desc_gray_weekdays: "Tint selected weekday columns with a soft vertical band",
     label_show_weekday: "Show weekday in dates",
@@ -411,6 +413,7 @@ const RU_STRINGS: UiStrings = UiStrings {
     theme_light: "Светлая",
     theme_dark: "Тёмная",
     label_first_weekday: "Неделя начинается с",
+    label_time_format: "Формат времени",
     label_gray_weekdays: "Затенённые дни",
     desc_gray_weekdays: "Мягкий нейтральный фон для выбранных колонок дней недели.",
     label_show_weekday: "Показывать день недели",
@@ -528,6 +531,7 @@ const ES_STRINGS: UiStrings = UiStrings {
     theme_light: "Claro",
     theme_dark: "Oscuro",
     label_first_weekday: "La semana empieza el",
+    label_time_format: "Formato de hora",
     label_gray_weekdays: "Días sombreados",
     desc_gray_weekdays: "Aplicar un fondo neutro suave a cualquier subconjunto de días.",
     label_show_weekday: "Mostrar día de la semana",
@@ -645,6 +649,7 @@ const JA_STRINGS: UiStrings = UiStrings {
     theme_light: "ライト",
     theme_dark: "ダーク",
     label_first_weekday: "週の始まり",
+    label_time_format: "時刻の形式",
     label_gray_weekdays: "網掛けする曜日",
     desc_gray_weekdays: "任意の曜日の列に落ち着いた背景色を適用します。",
     label_show_weekday: "日付に曜日を表示",
@@ -762,6 +767,7 @@ const DE_STRINGS: UiStrings = UiStrings {
     theme_light: "Hell",
     theme_dark: "Dunkel",
     label_first_weekday: "Woche beginnt am",
+    label_time_format: "Uhrzeitformat",
     label_gray_weekdays: "Schattierte Tage",
     desc_gray_weekdays: "Ausgewählte Wochentagsspalten mit einem dezenten Band hinterlegen",
     label_show_weekday: "Wochentag im Datum",
@@ -875,6 +881,7 @@ const FR_STRINGS: UiStrings = UiStrings {
     theme_light: "Clair",
     theme_dark: "Sombre",
     label_first_weekday: "Début de semaine",
+    label_time_format: "Format de l’heure",
     label_gray_weekdays: "Jours ombrés",
     desc_gray_weekdays: "Teinter les colonnes des jours choisis d’une bande verticale douce",
     label_show_weekday: "Jour de la semaine dans les dates",
@@ -988,6 +995,7 @@ const PT_BR_STRINGS: UiStrings = UiStrings {
     theme_light: "Claro",
     theme_dark: "Escuro",
     label_first_weekday: "Semana começa em",
+    label_time_format: "Formato de hora",
     label_gray_weekdays: "Dias sombreados",
     desc_gray_weekdays: "Destacar as colunas de dias selecionadas com uma faixa vertical suave",
     label_show_weekday: "Dia da semana nas datas",
@@ -1101,6 +1109,7 @@ const UK_STRINGS: UiStrings = UiStrings {
     theme_light: "Світла",
     theme_dark: "Темна",
     label_first_weekday: "Початок тижня",
+    label_time_format: "Формат часу",
     label_gray_weekdays: "Затінені дні",
     desc_gray_weekdays: "Підсвічувати вибрані дні тижня м’якою вертикальною смугою",
     label_show_weekday: "День тижня в датах",
@@ -1214,6 +1223,7 @@ const ZH_HANS_STRINGS: UiStrings = UiStrings {
     theme_light: "浅色",
     theme_dark: "深色",
     label_first_weekday: "每周起始日",
+    label_time_format: "时间格式",
     label_gray_weekdays: "底色标记",
     desc_gray_weekdays: "用柔和的竖条为所选星期列添加底色",
     label_show_weekday: "日期中显示星期",
@@ -1328,6 +1338,7 @@ const KO_STRINGS: UiStrings = UiStrings {
     theme_light: "밝게",
     theme_dark: "어둡게",
     label_first_weekday: "주 시작일",
+    label_time_format: "시간 형식",
     label_gray_weekdays: "음영 요일",
     desc_gray_weekdays: "선택한 요일 열에 은은한 세로 띠를 표시합니다",
     label_show_weekday: "날짜에 요일 표시",
@@ -2455,6 +2466,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clock_sentences_read_well_on_the_12_hour_clock() {
+        let offline = |clock: &str| offline_saved_at(LocaleCode::Es, clock);
+        assert!(offline("2:30 p. m.").ends_with("guardados a las 2:30 p. m."));
+        assert!(offline("1:30 p. m.").ends_with("guardados a la 1:30 p. m."));
+        assert!(offline("13:30").ends_with("guardados a las 13:30."));
+        assert_eq!(
+            updated_ago(LocaleCode::PtBr, 90, "1:30 PM"),
+            "Atualizado à 1:30 PM"
+        );
+        assert_eq!(
+            updated_ago(LocaleCode::PtBr, 90, "01:30"),
+            "Atualizado às 01:30"
+        );
+        let zh = |clock| {
+            (
+                updated_ago(LocaleCode::ZhHans, 90, clock),
+                offline_saved_at(LocaleCode::ZhHans, clock),
+            )
+        };
+        assert_eq!(
+            zh("10:42"),
+            (
+                "更新于 10:42".into(),
+                "脱机。显示 10:42 保存的事件。".into()
+            )
+        );
+        assert_eq!(
+            zh("上午10:42"),
+            (
+                "更新于上午10:42".into(),
+                "脱机。显示上午10:42保存的事件。".into()
+            )
+        );
+        assert_eq!(
+            updated_ago(LocaleCode::Uk, 90, "11:42"),
+            "Оновлено об 11:42"
+        );
+        assert_eq!(
+            updated_ago(LocaleCode::Uk, 90, "1:42 пп"),
+            "Оновлено о 1:42 пп"
+        );
+    }
+
+    #[test]
     fn tray_menu_is_translated_in_every_language() {
         let en = tray_menu_copy(LocaleCode::En);
         for locale in LocaleCode::ALL {
@@ -3521,6 +3576,42 @@ pub fn signing_in_title(locale: LocaleCode, provider: &str) -> String {
     }
 }
 
+/// "at" before a clock time: one o'clock is singular in Spanish and Portuguese. Only the
+/// 12-hour clock writes it as "1:30"; "01:30" and "13:30" keep the plural.
+fn es_at(clock: &str) -> &'static str {
+    if clock.starts_with("1:") {
+        "a la"
+    } else {
+        "a las"
+    }
+}
+
+/// Ukrainian "at": «об» before «одинадцятій».
+fn uk_at(clock: &str) -> &'static str {
+    if clock.starts_with("11:") {
+        "об"
+    } else {
+        "о"
+    }
+}
+
+/// Chinese sets digits off with spaces, but not 上午 or 下午.
+fn zh_spaced(clock: &str) -> String {
+    if clock.starts_with(|c: char| c.is_ascii_digit()) {
+        format!(" {clock} ")
+    } else {
+        clock.to_string()
+    }
+}
+
+fn pt_at(clock: &str) -> &'static str {
+    if clock.starts_with("1:") {
+        "à"
+    } else {
+        "às"
+    }
+}
+
 /// "Updated 2 min ago"; `None` minutes means the time is unknown.
 pub fn updated_ago(locale: LocaleCode, minutes: i64, clock: &str) -> String {
     match (locale, minutes) {
@@ -3532,7 +3623,7 @@ pub fn updated_ago(locale: LocaleCode, minutes: i64, clock: &str) -> String {
         (LocaleCode::Ru, _) => format!("Обновлено в {clock}"),
         (LocaleCode::Es, m) if m < 1 => "Actualizado ahora".into(),
         (LocaleCode::Es, m) if m < 60 => format!("Actualizado hace {m} min"),
-        (LocaleCode::Es, _) => format!("Actualizado a las {clock}"),
+        (LocaleCode::Es, _) => format!("Actualizado {} {clock}", es_at(clock)),
         (LocaleCode::Ja, m) if m < 1 => "たった今更新".into(),
         (LocaleCode::Ja, m) if m < 60 => format!("{m} 分前に更新"),
         (LocaleCode::Ja, _) => format!("{clock} に更新"),
@@ -3544,13 +3635,13 @@ pub fn updated_ago(locale: LocaleCode, minutes: i64, clock: &str) -> String {
         (LocaleCode::Fr, _) => format!("Mis à jour à {clock}"),
         (LocaleCode::PtBr, m) if m < 1 => "Atualizado agora".into(),
         (LocaleCode::PtBr, m) if m < 60 => format!("Atualizado há {m} min"),
-        (LocaleCode::PtBr, _) => format!("Atualizado às {clock}"),
+        (LocaleCode::PtBr, _) => format!("Atualizado {} {clock}", pt_at(clock)),
         (LocaleCode::Uk, m) if m < 1 => "Оновлено щойно".into(),
         (LocaleCode::Uk, m) if m < 60 => format!("Оновлено {m} хв тому"),
-        (LocaleCode::Uk, _) => format!("Оновлено о {clock}"),
+        (LocaleCode::Uk, _) => format!("Оновлено {} {clock}", uk_at(clock)),
         (LocaleCode::ZhHans, m) if m < 1 => "刚刚更新".into(),
         (LocaleCode::ZhHans, m) if m < 60 => format!("{m} 分钟前更新"),
-        (LocaleCode::ZhHans, _) => format!("更新于 {clock}"),
+        (LocaleCode::ZhHans, _) => format!("更新于{}", zh_spaced(clock).trim_end()),
         (LocaleCode::Ko, m) if m < 1 => "방금 업데이트됨".into(),
         (LocaleCode::Ko, m) if m < 60 => format!("{m}분 전 업데이트됨"),
         (LocaleCode::Ko, _) => format!("{clock}에 업데이트됨"),
@@ -3562,15 +3653,26 @@ pub fn offline_saved_at(locale: LocaleCode, clock: &str) -> String {
     match locale {
         LocaleCode::En => format!("Offline. Showing events saved at {clock}."),
         LocaleCode::Ru => format!("Нет сети. Показаны события, сохранённые в {clock}."),
-        LocaleCode::Es => format!("Sin conexión. Se muestran los eventos guardados a las {clock}."),
+        LocaleCode::Es => format!(
+            "Sin conexión. Se muestran los eventos guardados {} {}.",
+            es_at(clock),
+            // "p. m." already ends the sentence.
+            clock.trim_end_matches('.')
+        ),
         LocaleCode::Ja => format!("オフラインです。{clock} に保存した予定を表示しています。"),
         LocaleCode::De => format!("Offline. Termine von {clock} werden angezeigt."),
         LocaleCode::Fr => {
             format!("Hors connexion. Affichage des événements enregistrés à {clock}.")
         }
-        LocaleCode::PtBr => format!("Offline. Mostrando eventos salvos às {clock}."),
-        LocaleCode::Uk => format!("Немає мережі. Показано події, збережені о {clock}."),
-        LocaleCode::ZhHans => format!("脱机。显示 {clock} 保存的事件。"),
+        LocaleCode::PtBr => format!(
+            "Offline. Mostrando eventos salvos {} {clock}.",
+            pt_at(clock)
+        ),
+        LocaleCode::Uk => format!(
+            "Немає мережі. Показано події, збережені {} {clock}.",
+            uk_at(clock)
+        ),
+        LocaleCode::ZhHans => format!("脱机。显示{}保存的事件。", zh_spaced(clock)),
         LocaleCode::Ko => format!("오프라인입니다. {clock}에 저장된 일정을 표시합니다."),
     }
 }
@@ -3715,6 +3817,7 @@ pub struct LocalEventText {
     pub err_title: &'static str,
     pub err_time_order: &'static str,
     pub err_time_format: &'static str,
+    pub err_time_format_12: &'static str,
     pub err_too_many: &'static str,
     pub err_too_large: &'static str,
     pub add_event: &'static str,
@@ -3789,6 +3892,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "Add a title.",
             err_time_order: "End must be after start.",
             err_time_format: "Use 24-hour time, like 09:30 or 24:00.",
+            err_time_format_12: "Use a time like 9:30\u{a0}AM or 2:00\u{a0}PM.",
             err_too_many: "On this PC holds {max} events at most. Delete some to add more.",
             err_too_large: "Events on this PC are over 2 MB. Delete some or shorten notes to save.",
             add_event: "Add event",
@@ -3829,6 +3933,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "Geben Sie einen Titel ein.",
             err_time_order: "Das Ende muss nach dem Beginn liegen.",
             err_time_format: "24-Stunden-Format, z. B. 09:30 oder 24:00.",
+            err_time_format_12: "Uhrzeit angeben, z. B. 9:30\u{a0}AM oder 2:00\u{a0}PM.",
             err_too_many: "Auf diesem PC sind höchstens {max} Termine möglich. Löschen Sie einige, um neue hinzuzufügen.",
             err_too_large: "Die Termine auf diesem PC sind größer als 2 MB. Löschen Sie einige oder kürzen Sie Notizen.",
             add_event: "Termin hinzufügen",
@@ -3869,6 +3974,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "Введите название.",
             err_time_order: "Конец должен быть позже начала.",
             err_time_format: "Время в 24-часовом формате, например 09:30 или 24:00.",
+            err_time_format_12: "Укажите время, например 9:30\u{a0}AM или 2:00\u{a0}PM.",
             err_too_many: "На этом ПК можно хранить не больше {max} событий. Удалите лишние, чтобы добавить новые.",
             err_too_large: "События на этом ПК занимают больше 2 МБ. Удалите лишние или сократите заметки.",
             add_event: "Добавить событие",
@@ -3909,6 +4015,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "Введіть назву.",
             err_time_order: "Кінець має бути пізніше за початок.",
             err_time_format: "Час у 24-годинному форматі, наприклад 09:30 або 24:00.",
+            err_time_format_12: "Укажіть час, наприклад 9:30\u{a0}дп або 2:00\u{a0}пп.",
             err_too_many: "На цьому ПК можна зберігати не більше {max} подій. Видаліть зайві, щоб додати нові.",
             err_too_large: "Події на цьому ПК займають понад 2 МБ. Видаліть зайві або скоротіть нотатки.",
             add_event: "Додати подію",
@@ -3949,6 +4056,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "Añade un título.",
             err_time_order: "El fin debe ser posterior al inicio.",
             err_time_format: "Usa el formato de 24 horas, como 09:30 o 24:00.",
+            err_time_format_12: "Escribe la hora así: 9:30\u{a0}a.\u{a0}m. o 2:00\u{a0}p.\u{a0}m.",
             err_too_many: "En este PC caben {max} eventos como máximo. Elimina algunos para añadir más.",
             err_too_large: "Los eventos de este PC superan los 2 MB. Elimina algunos o acorta las notas.",
             add_event: "Añadir evento",
@@ -3989,6 +4097,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "Ajoutez un titre.",
             err_time_order: "La fin doit suivre le début.",
             err_time_format: "Utilisez le format 24\u{a0}heures, comme 09:30 ou 24:00.",
+            err_time_format_12: "Indiquez l’heure, par exemple 9:30\u{a0}AM ou 2:00\u{a0}PM.",
             err_too_many: "Ce PC contient au plus {max} événements. Supprimez-en pour en ajouter.",
             err_too_large: "Les événements de ce PC dépassent 2\u{a0}Mo. Supprimez-en ou raccourcissez les notes.",
             add_event: "Ajouter un événement",
@@ -4029,6 +4138,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "Adicione um título.",
             err_time_order: "O término deve ser depois do início.",
             err_time_format: "Use o formato de 24 horas, como 09:30 ou 24:00.",
+            err_time_format_12: "Informe a hora, como 9:30\u{a0}AM ou 2:00\u{a0}PM.",
             err_too_many: "Este PC guarda no máximo {max} eventos. Exclua alguns para adicionar mais.",
             err_too_large: "Os eventos deste PC passam de 2 MB. Exclua alguns ou encurte as notas.",
             add_event: "Adicionar evento",
@@ -4069,6 +4179,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "タイトルを入力してください。",
             err_time_order: "終了は開始より後にしてください。",
             err_time_format: "09:30 や 24:00 のように 24 時間形式で入力してください。",
+            err_time_format_12: "午前9:30 や午後2:00 のように入力してください。",
             err_too_many: "この PC に保存できる予定は {max} 件までです。追加するには予定を削除してください。",
             err_too_large: "この PC の予定が 2 MB を超えています。予定を削除するかメモを短くしてください。",
             add_event: "予定を追加",
@@ -4109,6 +4220,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "请添加标题。",
             err_time_order: "结束时间必须晚于开始时间。",
             err_time_format: "请使用 24 小时制，例如 09:30 或 24:00。",
+            err_time_format_12: "请输入时间，例如上午9:30或下午2:00。",
             err_too_many: "此电脑最多保存 {max} 个日程。请删除一些后再添加。",
             err_too_large: "此电脑上的日程超过 2 MB。请删除一些或缩短备注。",
             add_event: "添加日程",
@@ -4149,6 +4261,7 @@ pub fn local_event_text(locale: LocaleCode) -> &'static LocalEventText {
             err_title: "제목을 입력하세요.",
             err_time_order: "종료 시간은 시작 시간보다 늦어야 합니다.",
             err_time_format: "09:30이나 24:00처럼 24시간 형식으로 입력하세요.",
+            err_time_format_12: "오전\u{a0}9:30이나 오후\u{a0}2:00처럼 입력하세요.",
             err_too_many: "이 PC에는 일정을 최대 {max}개까지 저장할 수 있습니다. 더 추가하려면 일부를 삭제하세요.",
             err_too_large: "이 PC의 일정이 2MB를 넘습니다. 일부를 삭제하거나 메모를 줄이세요.",
             add_event: "일정 추가",

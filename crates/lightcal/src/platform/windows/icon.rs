@@ -6,7 +6,7 @@
 //! folder; Segoe is never bundled. When no system font can be read, a simple
 //! geometric stroke face keeps the date legible.
 
-use crate::preferences::TrayIconMode;
+use crate::preferences::{TimeFormat, TrayIconMode};
 use calendar_core::{LocalDate, Weekday};
 use skrifa::instance::Size;
 use skrifa::outline::{DrawSettings, OutlinePen};
@@ -985,6 +985,7 @@ pub fn render_tray_icon_variant_rgba(
         day_of_month,
         weekday,
         hour_min,
+        TimeFormat::H24,
         dark_taskbar,
     )
 }
@@ -1005,12 +1006,14 @@ pub fn render_squircle_icon_rgba_64(
         day_of_month,
         weekday,
         hour_min,
+        TimeFormat::H24,
         dark_taskbar,
     )
 }
 
 /// Renders the tile at an exact square size (16..=256). `day_of_month` 0
 /// renders the undated application icon. `dark_taskbar` selects Mono ink.
+#[allow(clippy::too_many_arguments)]
 pub fn render_squircle_icon_generic(
     size: usize,
     mode: TrayIconMode,
@@ -1018,6 +1021,7 @@ pub fn render_squircle_icon_generic(
     day_of_month: u8,
     weekday: Weekday,
     hour_min: (u8, u8),
+    time_format: TimeFormat,
     dark_taskbar: bool,
 ) -> Vec<u8> {
     render_with_face(
@@ -1028,6 +1032,7 @@ pub fn render_squircle_icon_generic(
         day_of_month,
         weekday,
         hour_min,
+        time_format,
         dark_taskbar,
     )
 }
@@ -1041,6 +1046,7 @@ fn render_with_face(
     day_of_month: u8,
     weekday: Weekday,
     hour_min: (u8, u8),
+    time_format: TimeFormat,
     dark_taskbar: bool,
 ) -> Vec<u8> {
     if day_of_month == 0 {
@@ -1066,7 +1072,12 @@ fn render_with_face(
             )
         }
         TrayIconMode::TimeAndDate => {
-            let time = format!("{:02}:{:02}", hour_min.0.min(23), hour_min.1.min(59));
+            let (hour, minute) = (hour_min.0.min(23), hour_min.1.min(59));
+            // The tile has no room for AM or PM.
+            let time = match time_format {
+                TimeFormat::H24 => format!("{hour:02}:{minute:02}"),
+                TimeFormat::H12 => format!("{}:{minute:02}", (hour + 11) % 12 + 1),
+            };
             let times: Vec<String> = ["00:00", "08:48", "23:59", "20:20"]
                 .map(String::from)
                 .to_vec();
@@ -1647,6 +1658,7 @@ mod tests {
                             29,
                             Weekday::Thursday,
                             (22, 1),
+                            TimeFormat::H12,
                             true,
                         );
                         assert_eq!(rgba.len(), size * size * 4);

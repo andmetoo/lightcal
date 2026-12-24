@@ -120,6 +120,11 @@ export component AppWindow inherits Window {
     in property <bool> editor-start-invalid: false;
     in property <string> editor-limit-error;
     in property <string> editor-date;
+    in property <string> editor-start-example: "09:00";
+    in property <string> editor-end-example: "10:00";
+    // The widest time in the 12-hour format; empty for 24-hour times.
+    in property <string> editor-time-ruler;
+    in property <string> agenda-time-ruler;
     in property <bool> panel-open: false;
     in property <string> panel-title;
     in property <string> panel-message;
@@ -257,6 +262,10 @@ export component AppWindow inherits Window {
     in property <bool> tray-icon-monochrome: false;
     in property <[MenuEntry]> first-weekday-entries: [];
     in property <int> first-weekday: 0;
+    in property <string> label-time-format-text: "Time format";
+    in property <string> time-format-24-label: "14:30";
+    in property <string> time-format-12-label: "2:30 PM";
+    in property <bool> twelve-hour: false;
     in property <[WeekdayChipItem]> gray-weekday-chips: [];
     in property <bool> start-with-windows: false;
     in property <string> global-shortcut-display: "Alt + C";
@@ -408,6 +417,7 @@ export component AppWindow inherits Window {
     callback open-sponsor(bool);
     callback dismiss-compact();
     callback select-first-weekday-option(int);
+    callback select-time-format(bool);
     callback toggle-highlight-current-month();
     callback toggle-show-event-dots();
     callback select-decoration(CalendarDecoration);
@@ -607,6 +617,10 @@ export component AppWindow inherits Window {
         editor-start-invalid: root.editor-start-invalid;
         editor-limit-error: root.editor-limit-error;
         editor-date: root.editor-date;
+        editor-start-example: root.editor-start-example;
+        editor-end-example: root.editor-end-example;
+        editor-time-ruler: root.editor-time-ruler;
+        agenda-time-ruler: root.agenda-time-ruler;
         panel-open: root.panel-open;
         panel-title: root.panel-title;
         panel-message: root.panel-message;
@@ -682,6 +696,10 @@ export component AppWindow inherits Window {
         date-size: root.date-size;
         first-weekday-entries: root.first-weekday-entries;
         first-weekday: root.first-weekday;
+        label-time-format-text: root.label-time-format-text;
+        time-format-24-label: root.time-format-24-label;
+        time-format-12-label: root.time-format-12-label;
+        twelve-hour: root.twelve-hour;
         add-account-enabled: root.add-account-enabled;
         legacy-windows-enabled: root.legacy-windows-enabled;
         connection-busy: root.connection-busy;
@@ -770,6 +788,7 @@ export component AppWindow inherits Window {
         select-decoration(arg0) => { root.select-decoration(arg0); }
         select-date-size(arg0) => { root.select-date-size(arg0); }
         select-first-weekday-option(arg0) => { root.select-first-weekday-option(arg0); }
+        select-time-format(twelve-hour) => { root.select-time-format(twelve-hour); }
         add-calendar-account() => { root.add-calendar-account(); }
         cancel-account-sign-in() => { root.cancel-account-sign-in(); }
         reopen-sign-in-browser() => { root.reopen-sign-in-browser(); }

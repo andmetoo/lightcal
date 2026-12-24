@@ -232,6 +232,12 @@ export component EventEditor inherits FocusScope {
     // Ends the time fields' red border when only the start is wrong.
     in property <bool> start-invalid: false;
     in property <string> date-text;
+    // Placeholders of the time fields, in the user's time format.
+    in property <string> start-example;
+    in property <string> end-example;
+    // The widest time in the 12-hour format, which the time fields grow to fit.
+    in property <string> time-ruler;
+    property <length> time-field-width: root.time-ruler == "" ? 58px : ruler.preferred-width + 18px;
     callback save();
     callback cancel();
     callback toggle-all-day();
@@ -255,6 +261,13 @@ export component EventEditor inherits FocusScope {
 
     init => {
         title-field.focus-input();
+    }
+
+    ruler := Text {
+        visible: false;
+        text: root.time-ruler;
+        font-size: Theme.type-body;
+        accessible-role: none;
     }
 
     property <bool> has-errors: root.title-error != "" || root.time-error != "";
@@ -291,10 +304,10 @@ export component EventEditor inherits FocusScope {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     if !root.all-day : LineField {
-                        width: 58px;
+                        width: root.time-field-width;
                         centered: true;
                         text <=> root.start;
-                        placeholder: "09:00";
+                        placeholder: root.start-example;
                         label: root.text.start;
                         invalid: root.start-invalid;
                         accepted => { root.save(); }
@@ -307,10 +320,10 @@ export component EventEditor inherits FocusScope {
                         accessible-role: none;
                     }
                     if !root.all-day : LineField {
-                        width: 58px;
+                        width: root.time-field-width;
                         centered: true;
                         text <=> root.end;
-                        placeholder: "10:00";
+                        placeholder: root.end-example;
                         label: root.text.end;
                         invalid: root.time-error != "";
                         accepted => { root.save(); }

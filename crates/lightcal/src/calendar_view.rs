@@ -8,11 +8,12 @@ use calendar_core::{
     agenda_timings, local_minutes, next_occurrence_after, sort_agenda, split_local_minutes,
     AgendaTiming, CalendarOccurrence, LocalDate, MonthGrid,
 };
+use lightcal::clock::{format_clock, format_clock_range, parse_start};
 use lightcal::i18n::{
     agenda_copy, catalog, format_date_line, format_duration, format_event_count, format_short_date,
     format_starts_in, month_name,
 };
-use lightcal::preferences::LocaleCode;
+use lightcal::preferences::{LocaleCode, TimeFormat};
 use slint::{Model, ModelRc, VecModel};
 use std::{cell::RefCell, rc::Rc};
 
@@ -156,7 +157,10 @@ impl AppController {
         let locale = self.prefs.locale();
         let mut lines = vec![self.event_title(&event).to_string()];
         let date = format_date_line(locale, self.cal_state.selected_date, true);
-        lines.push(format!("{date} · {}", detail_time(locale, &event)));
+        lines.push(format!(
+            "{date} · {}",
+            detail_time(locale, self.prefs.time_format, &event)
+        ));
         if let Some(location) = &event.location {
             lines.push(location.clone());
         }
@@ -280,6 +284,7 @@ impl AppController {
         let locale = self.prefs.locale();
         let strings = catalog(locale);
         let copy = agenda_copy(locale);
+        let format = self.prefs.time_format;
         let state = &self.cal_state;
         let selected = state.selected_date;
         let is_today = selected == state.today;
@@ -340,7 +345,7 @@ impl AppController {
             let item = AgendaEventItem {
                 index: index as i32,
                 key: key.encode().into(),
-                time_label: time_range(locale, event).into(),
+                time_label: time_range(locale, format, event).into(),
                 title: self.event_title(event).into(),
                 calendar_name: self
                     .provider
@@ -360,7 +365,7 @@ impl AppController {
                     _ => String::new(),
                 }
                 .into(),
-                detail_time: detail_time(locale, event).into(),
+                detail_time: detail_time(locale, format, event).into(),
                 location: event.location.clone().unwrap_or_default().into(),
                 provider_line: self.provider_line(event).into(),
                 can_open: openable_link(event).is_some(),
@@ -381,6 +386,14 @@ impl AppController {
                 timed.push(item);
             }
         }
+        // 12-hour ranges vary a lot in length, so the time column fits the day's longest one.
+        let time_ruler = match format {
+            TimeFormat::H24 => Default::default(),
+            TimeFormat::H12 => {
+                widest_label(timed.iter().map(|item| item.time_label.as_str())).into()
+            }
+        };
+        ui.set_agenda_time_ruler(time_ruler);
         let chip_rows: Vec<AgendaChipRow> = wrap_chips(chips)
             .into_iter()
             .map(|row| AgendaChipRow {
@@ -672,43 +685,62 @@ fn openable_link(event: &CalendarOccurrence) -> Option<&str> {
         .filter(|link| lightcal::updater::is_allowed_event_link(link))
 }
 
-fn clock(minutes: i64) -> String {
-    let (_, hour, minute) = split_local_minutes(minutes);
-    format!("{hour:02}:{minute:02}")
+/// The widest of `labels` when drawn, or "" without any.
+fn widest_label<'a>(labels: impl Iterator<Item = &'a str>) -> &'a str {
+    labels
+        .max_by(|a, b| text_width(a).total_cmp(&text_width(b)))
+        .unwrap_or_default()
 }
 
-/// "10:00–11:00", "All day", or the provider start label for older cached data.
-fn time_range(locale: LocaleCode, event: &CalendarOccurrence) -> String {
+/// Minutes after midnight of a local instant.
+fn minute_of_day(minutes: i64) -> u16 {
+    let (_, hour, minute) = split_local_minutes(minutes);
+    hour as u16 * 60 + minute as u16
+}
+
+/// "10:00–11:00", "10:00–11:00 AM", "All day", or the provider start label for older
+/// cached data.
+fn time_range(locale: LocaleCode, format: TimeFormat, event: &CalendarOccurrence) -> String {
     if event.is_all_day {
         return catalog(locale).agenda_all_day.to_string();
     }
     match event.timed_span() {
-        Some((start, end)) if end > start => format!("{}–{}", clock(start), end_clock(event, end)),
-        Some((start, _)) => clock(start),
-        None => event.time_label.clone(),
+        Some((start, end)) if end > start => format_clock_range(
+            locale,
+            format,
+            minute_of_day(start),
+            end_minute(event, end),
+            end - start,
+        ),
+        Some((start, _)) => format_clock(locale, format, minute_of_day(start)),
+        // Providers label the start as 24-hour "HH:MM".
+        None => parse_start(TimeFormat::H24, &event.time_label).map_or_else(
+            || event.time_label.clone(),
+            |start| format_clock(locale, format, start),
+        ),
     }
 }
 
-/// The end time; a local event running to midnight ends at `24:00` on its own date
+/// The end minute; a local event running to midnight ends at `24:00` on its own date
 /// (ADR 0017), never `00:00` of the next day.
-fn end_clock(event: &CalendarOccurrence, end: i64) -> String {
+fn end_minute(event: &CalendarOccurrence, end: i64) -> u16 {
     let midnight_after = local_minutes(event.start_date.add_days(1), 0);
     if event.source_id == lightcal::local_events::SOURCE_ID && end == midnight_after {
-        "24:00".to_string()
+        lightcal::local_events::END_OF_DAY
     } else {
-        clock(end)
+        minute_of_day(end)
     }
 }
 
 /// "10:00–11:00 · 1 h" for timed events, "All day" otherwise.
-fn detail_time(locale: LocaleCode, event: &CalendarOccurrence) -> String {
+fn detail_time(locale: LocaleCode, format: TimeFormat, event: &CalendarOccurrence) -> String {
     match event.timed_span() {
         Some((start, end)) if end > start => format!(
             "{} · {}",
-            time_range(locale, event),
+            time_range(locale, format, event),
             format_duration(locale, end - start)
         ),
-        _ => time_range(locale, event),
+        _ => time_range(locale, format, event),
     }
 }
 
@@ -803,13 +835,46 @@ mod tests {
         )
         .unwrap()
         .to_occurrence();
-        assert_eq!(time_range(LocaleCode::En, &local), "23:00–24:00");
+        assert_eq!(
+            time_range(LocaleCode::En, TimeFormat::H24, &local),
+            "23:00–24:00"
+        );
+        let local_copy = local.clone();
         // Provider events keep their existing label.
         let provider = CalendarOccurrence {
             source_id: "google:primary".into(),
             ..local
         };
-        assert_eq!(time_range(LocaleCode::En, &provider), "23:00–00:00");
+        assert_eq!(
+            time_range(LocaleCode::En, TimeFormat::H24, &provider),
+            "23:00–00:00"
+        );
+        // The 12-hour clock names both midnights alike.
+        for event in [&provider, &local_copy] {
+            assert_eq!(
+                time_range(LocaleCode::En, TimeFormat::H12, event),
+                "11:00\u{a0}PM–12:00\u{a0}AM"
+            );
+        }
+        // Older cached data has only the provider's start label.
+        let cached = CalendarOccurrence {
+            time_label: "14:30".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            time_range(LocaleCode::En, TimeFormat::H12, &cached),
+            "2:30\u{a0}PM"
+        );
+    }
+
+    #[test]
+    fn the_time_column_fits_the_widest_label_not_the_one_with_most_characters() {
+        // Same character count, but two Han markers are wider than one.
+        let labels = ["午前9:00–午後1:00", "午後10:00–11:00"];
+        assert_eq!(labels[0].chars().count(), labels[1].chars().count());
+        assert_eq!(widest_label(labels.into_iter()), labels[0]);
+        assert_eq!(widest_label(labels.into_iter().rev()), labels[0]);
+        assert_eq!(widest_label(std::iter::empty()), "");
     }
 
     #[test]
