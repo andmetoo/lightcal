@@ -2,7 +2,7 @@
 
 All notable changes to Lightcal starting with `1.4.0` are documented in this file. Earlier releases through `v1.3.4` are listed on [GitHub Releases](https://github.com/andmetoo/lightcal/releases).
 
-## [Unreleased]
+## [1.5.1] - 2026-12-24
 
 ### Added
 
